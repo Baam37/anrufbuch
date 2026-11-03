@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; img-src 'self' data:; base-uri 'none'; object-src 'none'">
+  <title>Anrufbuch</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="config.js"></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+
+<!-- Anmeldung / Entsperren -->
+<section id="gate" class="gate">
+  <div class="gate-card">
+    <h1>Anrufbuch</h1>
+    <p class="sub-dark">Daten verschlüsselt in deinem Google Drive</p>
+
+    <div id="gateOtherTab" class="notice danger" hidden>Das Anrufbuch ist bereits in einem anderen Tab oder Fenster dieses Browsers geöffnet. Bitte dort weiterarbeiten oder den anderen Tab schließen und diese Seite neu laden.</div>
+
+    <div id="gateGoogle">
+      <div id="clientIdWrap" hidden>
+        <label for="clientIdInput">Google OAuth Client-ID (einmalig pro Gerät, siehe Anleitung)</label>
+        <input id="clientIdInput" type="text" autocomplete="off" placeholder="1234567890-abc...apps.googleusercontent.com">
+      </div>
+      <button id="googleBtn" class="btn primary big" disabled>Google-Dienst wird geladen …</button>
+    </div>
+
+    <form id="vaultForm" hidden>
+      <h2 id="vaultTitle">Anrufbuch entsperren</h2>
+      <p id="vaultText" class="small-text"></p>
+      <label for="vaultPw">Passwort</label>
+      <input id="vaultPw" type="password" autocomplete="current-password">
+      <div id="vaultPw2Wrap" hidden>
+        <label for="vaultPw2">Passwort wiederholen</label>
+        <input id="vaultPw2" type="password" autocomplete="new-password">
+      </div>
+      <div id="deviceNameWrap">
+        <label for="deviceNameInput">Name dieses Geräts</label>
+        <input id="deviceNameInput" type="text" maxlength="30" placeholder="z. B. Mac privat / Firmenrechner / Handy">
+      </div>
+      <label class="check"><input id="rememberDevice" type="checkbox"> Dieses Gerät merken (nur auf eigenen Geräten, nicht auf dem Firmenrechner)</label>
+      <button id="vaultBtn" class="btn primary big" type="submit">Entsperren</button>
+    </form>
+
+    <div id="gateMsg" class="notice" hidden></div>
+    <p class="small-text muted">Ohne Passwort sind die Daten nicht lesbar, auch nicht für Google. Ein vergessenes Passwort kann niemand wiederherstellen.</p>
+  </div>
+</section>
+
+<div id="app" class="app" hidden>
+  <header>
+    <div class="head">
+      <div><h1>Anrufbuch</h1><div class="sub" id="deviceLabel"></div></div>
+      <div class="head-right">
+        <button id="syncPill" class="pill" type="button" title="Synchronisierungsstatus">–</button>
+        <button id="lockBtn" class="btn ghost-light" type="button">Sperren</button>
+      </div>
+    </div>
+    <nav aria-label="Hauptnavigation">
+      <button class="active" data-view="tracker">Telefonie</button>
+      <button data-view="check">Zu prüfen <span id="checkBadge" class="badge" hidden></span></button>
+      <button data-view="appointments">Termine</button>
+      <button data-view="commission">Provisionen <span id="commBadge" class="badge" hidden></span></button>
+      <button data-view="archive">Alle Einträge</button>
+      <button data-view="analysis">Auswertung</button>
+      <button data-view="data">Daten &amp; Sicherheit</button>
+    </nav>
+  </header>
+
+  <div id="unsavedBanner" class="banner" hidden></div>
+
+  <main>
+    <!-- TELEFONIE -->
+    <section id="tracker" class="view active">
+      <div class="grid">
+        <div class="card">
+          <h2>Heutiger Telefonie-Block</h2>
+          <div class="toolbar">
+            <div class="field"><label for="product">Produkt</label><select id="product"></select></div>
+            <div class="field small"><label for="goalCalls">Ziel Gesamt</label><input id="goalCalls" type="number" min="0" step="1"></div>
+            <div class="field small"><label for="goalQk">Ziel QK</label><input id="goalQk" type="number" min="0" step="1"></div>
+            <div class="field small"><label for="goalTf">Ziel TF</label><input id="goalTf" type="number" min="0" step="1"></div>
+          </div>
+          <div id="staleSession" class="notice danger" hidden></div>
+          <div class="timer">
+            <div><div id="clock" class="clock">00:00:00</div><div id="timerStatus" class="timer-status">Noch nicht gestartet</div></div>
+            <div class="timer-actions">
+              <button id="startBtn" class="btn green">Start</button>
+              <button id="pauseBtn" class="btn" disabled>Pause</button>
+              <button id="endBtn" class="btn danger" disabled>Arbeitsende</button>
+            </div>
+          </div>
+          <div class="kpis">
+            <div class="kpi"><div class="name">Gesamt</div><div id="kpiCalls" class="value">0</div><div id="goalCallsText" class="goal"></div></div>
+            <div class="kpi"><div class="name">AV</div><div id="kpiAv" class="value">0</div></div>
+            <div class="kpi"><div class="name">K</div><div id="kpiK" class="value">0</div></div>
+            <div class="kpi"><div class="name">QK</div><div id="kpiQk" class="value">0</div><div id="goalQkText" class="goal"></div></div>
+            <div class="kpi"><div class="name">TF</div><div id="kpiTf" class="value">0</div><div id="goalTfText" class="goal"></div></div>
+          </div>
+          <div class="kpis extra">
+            <div class="kpi"><div class="name">Termine</div><div id="kpiT" class="value">0</div></div>
+            <div class="kpi"><div class="name">Neuterminierungen</div><div id="kpiNt" class="value">0</div></div>
+            <div class="kpi"><div class="name">Absagen</div><div id="kpiAbsage" class="value">0</div></div>
+            <div class="kpi"><div class="name">E-Mails</div><div id="kpiEmail" class="value">0</div></div>
+          </div>
+          <div class="action-title">Anrufergebnis – genau eine Taste pro Anruf</div>
+          <div class="actions">
+            <button class="action" data-event="AV">AV<span class="shortcut">A</span></button>
+            <button class="action" data-event="K">Kontakt<span class="shortcut">K</span></button>
+            <button class="action" data-event="QK">Qualifizierter Kontakt<span class="shortcut">Q</span></button>
+          </div>
+          <div class="action-title">Zusätzliches Ergebnis</div>
+          <div class="actions secondary">
+            <button class="action secondary" data-event="TF">Terminfrage<span class="shortcut">F</span></button>
+            <button class="action secondary" id="appointmentBtn">Termin<span class="shortcut">T</span></button>
+            <button class="action secondary" data-event="NT">Neuterminierung<span class="shortcut">N</span></button>
+            <button class="action secondary" data-event="ABSAGE">Absage<span class="shortcut">X</span></button>
+            <button class="action secondary" data-event="EMAIL">E-Mail<span class="shortcut">E</span></button>
+          </div>
+          <div class="activity"><div id="lastEvent" class="last-event">Noch keine Erfassung heute.</div><button id="undoBtn" class="btn" disabled>Letzten Eintrag zurücknehmen</button></div>
+        </div>
+        <aside class="card">
+          <h2>Heute im Überblick</h2>
+          <div id="checkHint" class="notice" hidden></div>
+          <div id="todayBars"></div>
+          <h3>Zählregel</h3>
+          <p class="small-text muted">Gesamt zählt ausschließlich AV + K + QK. Terminfrage, Termin, Neuterminierung, Absage und E-Mail werden getrennt erfasst.</p>
+          <h3>Schnelltasten</h3>
+          <p class="small-text muted">Solange kein Eingabefeld und kein Fenster aktiv ist: A, K, Q, F, T, N, X, E. Gedrückt gehaltene Tasten zählen nur einmal.</p>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ZU PRÜFEN -->
+    <section id="check" class="view">
+      <div class="card">
+        <h2>Zu prüfen</h2>
+        <p class="small-text muted">Hier erscheinen nur Termine, die jetzt eine Prüfung im CRM brauchen. Erledigte verschwinden automatisch und kommen zur nächsten Wiedervorlage zurück (14, 30, 60, 90, 180, 270, 365 Tage nach der Demo, danach alle 180 Tage).</p>
+        <h3>Demo vorbei – hat sie stattgefunden?</h3>
+        <div id="checkDemo"></div>
+        <h3>Abschluss prüfen</h3>
+        <div id="checkDeal"></div>
+      </div>
+    </section>
+
+    <!-- TERMINE -->
+    <section id="appointments" class="view">
+      <div class="card">
+        <div class="toolbar">
+          <div style="flex:1;min-width:200px"><h2 style="margin:0">Termine</h2></div>
+          <button id="newAppointment" class="btn primary">Termin hinzufügen</button>
+        </div>
+        <div class="toolbar">
+          <div class="field"><label for="apSearch">Suche (E-Mail, Firma, Notiz, Link)</label><input id="apSearch" type="search" autocomplete="off"></div>
+          <div class="field small"><label for="apDemo">Demo</label><select id="apDemo"></select></div>
+          <div class="field small"><label for="apDeal">Abschluss</label><select id="apDeal"></select></div>
+          <div class="field small"><label for="apProduct">Produkt</label><select id="apProduct"></select></div>
+        </div>
+        <div id="apCount" class="small-text muted"></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Demo am</th><th>Kunde</th><th>Produkt</th><th>Demo</th><th>Abschluss</th><th>Wiedervorlage</th><th class="right">Provision</th><th>Aktionen</th></tr></thead>
+            <tbody id="appointmentRows"></tbody>
+          </table>
+        </div>
+        <div id="apMore"></div>
+      </div>
+    </section>
+
+    <!-- PROVISIONEN -->
+    <section id="commission" class="view">
+      <div class="summary-grid">
+        <div class="summary"><strong id="cDue">0,00 €</strong><span>Fällig, noch nicht abgerechnet</span></div>
+        <div class="summary"><strong id="cInvoiced">0,00 €</strong><span>Abgerechnet, Zahlung offen</span></div>
+        <div class="summary"><strong id="cPaidYear">0,00 €</strong><span>Erhalten im laufenden Jahr</span></div>
+        <div class="summary"><strong id="cTotal">0,00 €</strong><span>Verdient seit Beginn</span></div>
+      </div>
+      <div class="card">
+        <h2>Offen zur Abrechnung</h2>
+        <p class="small-text muted">Terminpauschale: fällig, sobald die Demo stattgefunden hat. Provision: fällig, sobald die erste Zahlung des Kunden eingegangen ist – 5 % vom Auftragswert des ersten Jahres, einmalig, egal ob der Kunde jährlich oder in Raten zahlt.</p>
+        <div class="table-wrap"><table><thead><tr><th><input type="checkbox" data-selall="due" aria-label="Alle auswählen"></th><th>Art</th><th>Fällig seit</th><th>Kunde</th><th>Produkt</th><th class="right">Betrag</th><th></th></tr></thead><tbody id="dueRows"></tbody></table></div>
+        <div class="toolbar" style="margin-top:12px">
+          <button id="markInvoiced" class="btn primary">Ausgewählte als abgerechnet markieren</button>
+          <button id="exportSelected" class="btn">Ausgewählte als CSV (Rechnungsanhang)</button>
+          <span id="dueSelSum" class="small-text muted"></span>
+        </div>
+      </div>
+      <div class="card" style="margin-top:18px">
+        <h2>Abgerechnet – Zahlung offen</h2>
+        <div class="table-wrap"><table><thead><tr><th><input type="checkbox" data-selall="inv" aria-label="Alle auswählen"></th><th>Art</th><th>Rechnung</th><th>Abgerechnet am</th><th>Kunde</th><th class="right">Betrag</th><th></th></tr></thead><tbody id="invRows"></tbody></table></div>
+        <div class="toolbar" style="margin-top:12px"><button id="markPaid" class="btn green">Ausgewählte als bezahlt markieren</button></div>
+      </div>
+      <div class="card" style="margin-top:18px">
+        <details><summary><b>Bezahlt erhalten</b> <span id="paidCount" class="small-text muted"></span></summary>
+          <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Art</th><th>Rechnung</th><th>Bezahlt am</th><th>Kunde</th><th class="right">Betrag</th><th></th></tr></thead><tbody id="paidRows"></tbody></table></div>
+        </details>
+      </div>
+    </section>
+
+    <!-- ALLE EINTRÄGE -->
+    <section id="archive" class="view">
+      <div class="card">
+        <h2>Alle Einträge</h2>
+        <div class="toolbar">
+          <div class="field small"><label for="arFrom">Von</label><input id="arFrom" type="date"></div>
+          <div class="field small"><label for="arTo">Bis</label><input id="arTo" type="date"></div>
+          <div class="field small"><label for="arProduct">Produkt</label><select id="arProduct"></select></div>
+          <div class="field small"><label for="arType">Ereignis</label><select id="arType"></select></div>
+          <div class="quick" data-range-for="ar">
+            <button class="mini" data-range="today">Heute</button><button class="mini" data-range="week">Woche</button><button class="mini" data-range="month">Monat</button><button class="mini" data-range="all">Alles</button>
+          </div>
+        </div>
+        <div id="arCount" class="small-text muted"></div>
+        <div class="table-wrap"><table><thead><tr><th>Datum</th><th>Uhrzeit</th><th>Ereignis</th><th>Produkt</th><th>Termin</th><th>Gerät</th><th></th></tr></thead><tbody id="arRows"></tbody></table></div>
+        <div id="arMore"></div>
+      </div>
+      <div class="card" style="margin-top:18px">
+        <h2>Arbeitszeiten im gewählten Zeitraum</h2>
+        <div class="table-wrap"><table><thead><tr><th>Datum</th><th>Beginn</th><th>Ende</th><th class="right">Pause</th><th class="right">Dauer</th><th>Art</th><th></th></tr></thead><tbody id="sesRows"></tbody></table></div>
+      </div>
+    </section>
+
+    <!-- AUSWERTUNG -->
+    <section id="analysis" class="view">
+      <div class="card" style="margin-bottom:18px">
+        <div class="toolbar" style="margin:0">
+          <div class="field small"><label for="fromDate">Von</label><input id="fromDate" type="date"></div>
+          <div class="field small"><label for="toDate">Bis</label><input id="toDate" type="date"></div>
+          <div class="quick" data-range-for="an">
+            <button class="mini" data-range="today">Heute</button><button class="mini" data-range="week">Woche</button><button class="mini" data-range="month">Monat</button><button class="mini" data-range="year">Jahr</button><button class="mini" data-range="all">Gesamt</button>
+          </div>
+        </div>
+      </div>
+      <div class="summary-grid">
+        <div class="summary"><strong id="sumHours">0:00</strong><span>Arbeitszeit</span></div>
+        <div class="summary"><strong id="sumCalls">0</strong><span>Gesamtanrufe (AV+K+QK)</span></div>
+        <div class="summary"><strong id="sumMeetings">0</strong><span>Termine gebucht</span></div>
+        <div class="summary"><strong id="sumDemos">0</strong><span>Demos stattgefunden</span></div>
+      </div>
+      <div class="summary-grid">
+        <div class="summary"><strong id="sumFee">0,00 €</strong><span>Terminpauschalen verdient</span></div>
+        <div class="summary"><strong id="sumComm">0,00 €</strong><span>Abschlussprovision verdient</span></div>
+        <div class="summary"><strong id="sumReceived">0,00 €</strong><span>Zahlungen erhalten</span></div>
+        <div class="summary"><strong id="sumNtAbsEm">0 / 0 / 0</strong><span>Neuterminierung / Absage / E-Mail</span></div>
+      </div>
+      <div class="grid-equal">
+        <div class="card"><h2>Trichter</h2><div id="funnelBars"></div></div>
+        <div class="card"><h2>Quoten</h2><div id="rates"></div><p class="small-text muted" id="rateNote"></p></div>
+      </div>
+      <div class="card" style="margin-top:18px"><h2>Monatswerte</h2><div class="table-wrap"><table><thead><tr><th>Monat</th><th class="right">Arbeitszeit</th><th class="right">Gesamt</th><th class="right">QK</th><th class="right">TF</th><th class="right">T</th><th class="right">Demos</th><th class="right">Pauschalen</th><th class="right">Provision</th><th class="right">Anrufe/Std.</th></tr></thead><tbody id="monthRows"></tbody></table></div></div>
+      <div class="card" style="margin-top:18px"><h2>Tageswerte</h2><div class="table-wrap"><table><thead><tr><th>Datum</th><th class="right">Arbeitszeit</th><th class="right">AV</th><th class="right">K</th><th class="right">QK</th><th class="right">Gesamt</th><th class="right">TF</th><th class="right">T</th><th class="right">NT</th><th class="right">Absage</th><th class="right">E-Mail</th><th class="right">Anrufe/Std.</th></tr></thead><tbody id="dailyRows"></tbody></table></div></div>
+    </section>
+
+    <!-- DATEN & SICHERHEIT -->
+    <section id="data" class="view">
+      <div class="grid-equal">
+        <div class="card">
+          <h2>Synchronisierung</h2>
+          <div id="syncInfo" class="notice"></div>
+          <h3>Geräte</h3>
+          <div id="deviceList"></div>
+          <div class="toolbar" style="margin-top:10px"><button id="refreshBtn" class="btn">Jetzt von Google Drive aktualisieren</button></div>
+
+          <h3>Vollständige Sicherung</h3>
+          <div id="backupInfo" class="notice"></div>
+          <div class="toolbar">
+            <button id="downloadBackup" class="btn primary">Verschlüsselte Sicherung herunterladen</button>
+            <button id="importNewBackup" class="btn">Sicherung einspielen (zusammenführen)</button>
+            <input id="newBackupFile" type="file" accept=".anrufbuch,.vnrsicherung,.json" hidden>
+          </div>
+          <p class="small-text muted">Die Sicherung enthält alle Daten, verschlüsselt mit deinem Passwort. Einspielen ergänzt nur fehlende Einträge, es wird nichts überschrieben oder gelöscht. Empfehlung: einmal im Monat herunterladen und außerhalb von Google aufbewahren.</p>
+
+          <h3>Daten aus dem alten Tracker übernehmen</h3>
+          <p class="small-text muted">Sicherungsdateien (.vnrbackup) aus dem alten Tracker auswählen, gern Mac und Windows gleichzeitig. Doppelte Einträge werden anhand ihrer ID erkannt. Vor der Übernahme siehst du eine Vorschau.</p>
+          <button id="importOld" class="btn">Alte Sicherungen auswählen</button>
+          <input id="oldBackupFiles" type="file" accept=".vnrbackup,.json" multiple hidden>
+          <div id="importPreview"></div>
+        </div>
+
+        <div class="card">
+          <h2>Export</h2>
+          <p class="small-text muted">CSV für Excel (Semikolon, deutsche Zahlen). Achtung: Exportdateien sind <b>nicht verschlüsselt</b> und enthalten CRM-Links und E-Mail-Adressen.</p>
+          <div class="toolbar">
+            <button id="csvEvents" class="btn">Alle Telefonie-Einträge</button>
+            <button id="csvSessions" class="btn">Alle Arbeitszeiten</button>
+            <button id="csvAppointments" class="btn">Alle Termine &amp; Provisionen</button>
+          </div>
+
+          <h3>Arbeitszeit manuell ergänzen</h3>
+          <div class="form-grid">
+            <div><label for="manualDate">Datum</label><input id="manualDate" type="date"></div>
+            <div><label for="manualBreak">Pause in Minuten</label><input id="manualBreak" type="number" min="0" value="0"></div>
+            <div><label for="manualStart">Anfang</label><input id="manualStart" type="time"></div>
+            <div><label for="manualEnd">Ende</label><input id="manualEnd" type="time"></div>
+          </div>
+          <button id="addManualTime" class="btn" style="margin-top:10px">Arbeitszeit hinzufügen</button>
+
+          <h3>Provisionsregeln</h3>
+          <div class="form-grid">
+            <div><label for="feeSetting">Pauschale je stattgefundener Demo (€)</label><input id="feeSetting" type="number" min="0" step="0.01"></div>
+            <div><label for="rateSetting">Provision auf Auftragswert 1. Jahr (%)</label><input id="rateSetting" type="number" min="0" step="0.1"></div>
+          </div>
+          <p class="small-text muted">Gilt für neu erfasste Termine. Bestehende Termine behalten ihre Werte (änderbar im Termin).</p>
+
+          <h3>Früheren Stand wiederherstellen</h3>
+          <p class="small-text muted">Jede Änderung wird dauerhaft protokolliert. Du kannst den Stand zu einem beliebigen Zeitpunkt zurückholen. Das ist selbst wieder umkehrbar, es geht nichts verloren.</p>
+          <div class="toolbar"><div class="field"><label for="restoreAt">Stand vom</label><input id="restoreAt" type="datetime-local"></div><button id="restorePreview" class="btn">Vorschau</button></div>
+          <div id="restoreResult"></div>
+
+          <h3>Sicherheit</h3>
+          <div class="toolbar">
+            <button id="changePw" class="btn">Passwort ändern</button>
+            <button id="forgetDevice" class="btn">Gerät vergessen</button>
+          </div>
+          <p id="rememberInfo" class="small-text muted"></p>
+          <ul class="security-list small-text">
+            <li>Verschlüsselung im Browser (AES-256-GCM, Schlüssel aus Passwort über PBKDF2 mit 600.000 Runden).</li>
+            <li>Gespeichert wird nur im versteckten App-Ordner deines Google Drive. Google sieht nur verschlüsselte Daten.</li>
+            <li>Keine Analyse-, Werbe- oder sonstigen Drittdienste. Einzige Verbindungen: Google-Anmeldung und Google Drive.</li>
+            <li>Gelöschte Einträge bleiben im Protokoll und lassen sich wiederherstellen.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Termin-Dialog -->
+<dialog id="apDialog">
+  <form id="apForm">
+    <div class="modal-head"><h2 id="apTitle">Termin erfassen</h2><button class="close" type="button" data-close aria-label="Schließen">×</button></div>
+    <div class="modal-body">
+      <input id="apId" type="hidden">
+      <div class="form-grid">
+        <div class="span2"><label for="fCrm">CRM-Link (Link und E-Mail können zusammen eingefügt werden)</label><input id="fCrm" type="text" inputmode="url" placeholder="https://..." autocomplete="off"></div>
+        <div><label for="fEmail">E-Mail des Kunden</label><input id="fEmail" type="email" autocomplete="off"></div>
+        <div><label for="fCompany">Firma (optional)</label><input id="fCompany" type="text" autocomplete="off"></div>
+        <div><label for="fProduct">Produkt</label><select id="fProduct"></select></div>
+        <div><label for="fDate">Demo am</label><input id="fDate" type="datetime-local"></div>
+        <div><label for="fSource">Quelle</label><select id="fSource"></select></div>
+        <div><label for="fDemo">Demo-Status</label><select id="fDemo"></select></div>
+        <div class="span2"><label for="fNotes">Notiz</label><textarea id="fNotes"></textarea></div>
+      </div>
+      <details id="dealDetails">
+        <summary>Abschluss &amp; Wiedervorlage</summary>
+        <div class="form-grid">
+          <div><label for="fDeal">Abschluss-Status</label><select id="fDeal"></select></div>
+          <div><label for="fNext">Nächste Prüfung am</label><input id="fNext" type="date"></div>
+          <div><label for="fContractDate">Vertrag unterschrieben am</label><input id="fContractDate" type="date"></div>
+          <div><label for="fContractValue">Vertragswert (Info) €</label><input id="fContractValue" type="number" min="0" step="0.01"></div>
+          <div><label for="fPaidAt">Erste Zahlung des Kunden am</label><input id="fPaidAt" type="date"></div>
+          <div><label for="fPaidSum">Auftragswert 1. Jahr €</label><input id="fPaidSum" type="number" min="0" step="0.01"></div>
+        </div>
+      </details>
+      <details id="payDetails">
+        <summary>Abrechnung</summary>
+        <div class="form-grid">
+          <div><label for="fFee">Terminpauschale €</label><input id="fFee" type="number" min="0" step="0.01"></div>
+          <div><label for="fFeeStatus">Status Pauschale</label><select id="fFeeStatus"></select></div>
+          <div><label for="fFeeInv">Rechnung Nr. (Pauschale)</label><input id="fFeeInv" type="text"></div>
+          <div><label for="fFeeInvAt">Abgerechnet am</label><input id="fFeeInvAt" type="date"></div>
+          <div><label for="fFeePaidAt">Pauschale erhalten am</label><input id="fFeePaidAt" type="date"></div>
+          <div><label for="fRate">Provisionssatz %</label><input id="fRate" type="number" min="0" step="0.1"></div>
+          <div><label for="fCommStatus">Status Provision</label><select id="fCommStatus"></select></div>
+          <div><label for="fCommInv">Rechnung Nr. (Provision)</label><input id="fCommInv" type="text"></div>
+          <div><label for="fCommInvAt">Abgerechnet am</label><input id="fCommInvAt" type="date"></div>
+          <div><label for="fCommPaidAt">Provision erhalten am</label><input id="fCommPaidAt" type="date"></div>
+        </div>
+        <p id="commCalc" class="small-text muted"></p>
+      </details>
+      <details id="historyDetails" hidden>
+        <summary>Änderungsverlauf</summary>
+        <div id="historyList" class="history"></div>
+      </details>
+      <div id="apError" class="notice danger" hidden style="margin-top:12px"></div>
+      <div class="modal-actions">
+        <button id="apDelete" class="btn danger" type="button" hidden>Löschen</button>
+        <span style="flex:1"></span>
+        <button class="btn" type="button" data-close>Abbrechen</button>
+        <button class="btn primary" type="submit">Speichern</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<!-- Allgemeiner Abfrage-Dialog -->
+<dialog id="askDialog">
+  <form id="askForm">
+    <div class="modal-head"><h2 id="askTitle"></h2><button class="close" type="button" data-close aria-label="Schließen">×</button></div>
+    <div class="modal-body">
+      <p id="askText" class="small-text"></p>
+      <div id="askFields" class="form-grid"></div>
+      <div id="askError" class="notice danger" hidden style="margin-top:12px"></div>
+      <div class="modal-actions"><button class="btn" type="button" data-close>Abbrechen</button><button id="askOk" class="btn primary" type="submit">OK</button></div>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

@@ -1,0 +1,1073 @@
+/* Anrufbuch – Cloud-Version
+   Speicherung: verschlüsselt (AES-256-GCM) im versteckten App-Ordner von Google Drive.
+   Datenmodell: Jede Änderung ist ein Protokolleintrag ("Op"). Jedes Gerät schreibt nur
+   in seine eigenen Dateien, dadurch können sich Geräte nie gegenseitig überschreiben.
+   Der aktuelle Stand entsteht durch Abspielen aller Protokolleinträge in Zeitreihenfolge. */
+(() => {
+"use strict";
+
+// ---------- Konstanten ----------
+const CFG = Object.assign({ CLIENT_ID: "" }, window.VNR_CONFIG || {});
+const TEST = window.VNR_TEST || null;               // nur für automatische Tests
+const DRIVE = (TEST && TEST.driveBase) || "https://www.googleapis.com";
+const SCOPE = "https://www.googleapis.com/auth/drive.appdata";
+const ITER = 600000;
+const LSK = { device: "vnr2.deviceId", deviceName: "vnr2.deviceName", clientId: "vnr2.clientId", email: "vnr2.email", pending: "vnr2.pending.", lastBackup: "vnr2.lastBackup" };
+const PRODUCTS = ["TeachToProtect", "ManageForWork Arbeitssicherheit", "Datenschutzmanagement", "Informationssicherheit", "CyberXperts", "LMS / Schulungen", "ELEX", "Sonstiges"];
+const SOURCES = ["Webinar", "Download", "Bestandskontakt", "Empfehlung", "Kaltkontakt", "Sonstiges"];
+const LABELS = { AV: "Anrufversuch", K: "Kontakt", QK: "Qualifizierter Kontakt", TF: "Terminfrage", T: "Termin", NT: "Neuterminierung", ABSAGE: "Absage", EMAIL: "E-Mail" };
+const DEMO = { offen: "Offen", verschoben: "Verschoben", stattgefunden: "Stattgefunden", noshow: "No-Show", abgesagt: "Abgesagt" };
+const DEAL = { offen: "Offen", angebot: "Angebot", vertrag: "Vertrag unterschrieben", bezahlt: "Kunde hat bezahlt", verloren: "Verloren" };
+const PAY = { offen: "Nicht abgerechnet", abgerechnet: "Abgerechnet", bezahlt: "Bezahlt erhalten" };
+const LADDER = [14, 30, 60, 90, 180, 270, 365];
+const DEFAULTS = { product: "TeachToProtect", goalCalls: 65, goalQk: 15, goalTf: 10, feeAmount: 200, commissionRate: 5 };
+const FIELD_LABELS = { crmLink: "CRM-Link", email: "E-Mail", company: "Firma", product: "Produkt", appointmentDate: "Demo am", source: "Quelle", notes: "Notiz", demoStatus: "Demo-Status", dealStatus: "Abschluss", nextCheck: "Nächste Prüfung", contractDate: "Vertrag am", contractValue: "Vertragswert", customerPaidAt: "Erste Zahlung des Kunden am", paidSum: "Auftragswert 1. Jahr", feeAmount: "Pauschale", feeStatus: "Status Pauschale", feeInvoiceNo: "Rechnung Pauschale", feeInvoicedAt: "Pauschale abgerechnet am", feePaidAt: "Pauschale erhalten am", commRate: "Provisionssatz", commStatus: "Status Provision", commInvoiceNo: "Rechnung Provision", commInvoicedAt: "Provision abgerechnet am", commPaidAt: "Provision erhalten am", _del: "Gelöscht", createdAt: "Erstellt", legacyStatus: "Alter Status" };
+
+// ---------- Hilfsfunktionen ----------
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const enc = new TextEncoder(), dec = new TextDecoder();
+const nowIso = () => new Date().toISOString();
+const ymd = d => d.toLocaleDateString("sv-SE");
+const today = () => ymd(new Date());
+const localDate = iso => iso ? ymd(new Date(iso)) : "";
+const addDays = (day, n) => { const d = new Date(day + "T12:00:00"); d.setDate(d.getDate() + n); return ymd(d); };
+const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const round2 = v => Math.round(v * 100) / 100;
+const euro = v => new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(num(v));
+const deNum = (v, d = 2) => num(v).toFixed(d).replace(".", ",");
+const fmtDate = v => v ? new Intl.DateTimeFormat("de-DE").format(new Date(/T/.test(v) ? v : v + "T12:00:00")) : "–";
+const fmtDateTime = v => v ? new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeStyle: "short" }).format(new Date(v)) : "–";
+const fmtTime = v => v ? new Date(v).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) : "–";
+const esc = s => String(s ?? "").replace(/[&<>'"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" }[c]));
+const dur = m => `${Math.floor(m / 60)}:${String(Math.floor(m % 60)).padStart(2, "0")}`;
+const randBytes = n => crypto.getRandomValues(new Uint8Array(n));
+const randHex = n => [...randBytes(n)].map(b => b.toString(16).padStart(2, "0")).join("");
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : randHex(16));
+const b64 = a => { const b = new Uint8Array(a); let s = ""; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); };
+const unb64 = s => { const r = atob(s), o = new Uint8Array(r.length); for (let i = 0; i < r.length; i++) o[i] = r.charCodeAt(i); return o; };
+const toLocalInput = iso => { if (!iso) return ""; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+const safeUrl = u => { try { const x = new URL(u); return ["http:", "https:"].includes(x.protocol) ? x.href : ""; } catch { return ""; } };
+const EMAIL_RE = /[A-Z0-9._%+'-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
+const URL_RE = /https?:\/\/[^\s<>"']+/i;
+const ls = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } },
+  del(k) { try { localStorage.removeItem(k); } catch {} }
+};
+class AuthError extends Error { constructor() { super("Google-Anmeldung abgelaufen"); this.auth = true; } }
+
+let toastTimer;
+function toast(msg, bad = false) { const el = $("#toast"); el.textContent = msg; el.classList.toggle("bad", bad); el.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), bad ? 5000 : 2200); }
+
+// ---------- Gerät ----------
+let deviceId = ls.get(LSK.device);
+if (!/^[a-f0-9]{12}$/.test(deviceId || "")) { deviceId = randHex(6); ls.set(LSK.device, deviceId); }
+
+// ---------- IndexedDB (nur für "Gerät merken") ----------
+function idbOpen() { return new Promise((res, rej) => { const r = indexedDB.open("vnr-tracker", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function idbDo(mode, fn) { const db = await idbOpen(); return new Promise((res, rej) => { const tx = db.transaction("kv", mode); const req = fn(tx.objectStore("kv")); tx.oncomplete = () => res(req && req.result); tx.onerror = () => rej(tx.error); }); }
+const idbGet = k => idbDo("readonly", s => s.get(k)).catch(() => null);
+const idbSet = (k, v) => idbDo("readwrite", s => s.put(v, k)).catch(() => null);
+const idbDel = k => idbDo("readwrite", s => s.delete(k)).catch(() => null);
+
+// ---------- Kryptografie ----------
+async function deriveKek(password, salt, iter) {
+  const base = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: iter, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+const importDek = raw => crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+async function wrapRaw(raw, password) {
+  const salt = randBytes(16), iv = randBytes(12);
+  const kek = await deriveKek(password, salt, ITER);
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, kek, raw);
+  return { kdf: { alg: "PBKDF2-SHA256", iter: ITER, salt: b64(salt) }, iv: b64(iv), key: b64(ct) };
+}
+async function unwrapRaw(v, password) {
+  const kek = await deriveKek(password, unb64(v.kdf.salt), v.kdf.iter);
+  return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(v.iv) }, kek, unb64(v.key)));
+}
+async function seal(key, obj) {
+  const iv = randBytes(12);
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, enc.encode(JSON.stringify(obj)));
+  return JSON.stringify({ f: "vnr-enc", v: 1, iv: b64(iv), d: b64(ct) });
+}
+async function unseal(key, text) {
+  const w = JSON.parse(text);
+  if (w.f !== "vnr-enc") throw new Error("Unbekanntes Dateiformat");
+  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(w.iv) }, key, unb64(w.d));
+  return JSON.parse(dec.decode(pt));
+}
+
+// ---------- Google-Anmeldung ----------
+let token = null, tokenExp = 0, tokenClient = null, tokenWaiters = [], gisReady = false;
+const clientId = () => (CFG.CLIENT_ID || ls.get(LSK.clientId) || "").trim();
+function loadGis() {
+  if (TEST) { gisReady = true; return Promise.resolve(); }
+  return new Promise((res, rej) => {
+    if (window.google?.accounts?.oauth2) { gisReady = true; return res(); }
+    const s = document.createElement("script");
+    s.src = "https://accounts.google.com/gsi/client"; s.async = true;
+    s.onload = () => { gisReady = true; res(); };
+    s.onerror = () => rej(new Error("Der Google-Anmeldedienst ist nicht erreichbar. Internetverbindung prüfen."));
+    document.head.appendChild(s);
+  });
+}
+function ensureTokenClient() {
+  if (tokenClient || TEST) return;
+  tokenClient = google.accounts.oauth2.initTokenClient({
+    client_id: clientId(), scope: SCOPE,
+    callback: r => {
+      const w = tokenWaiters; tokenWaiters = [];
+      if (r.error || !google.accounts.oauth2.hasGrantedAllScopes(r, SCOPE)) { w.forEach(x => x.rej(new Error(r.error ? "Google-Anmeldung abgebrochen (" + r.error + ")" : "Bitte den Zugriff auf den App-Ordner in Google Drive erlauben."))); return; }
+      token = r.access_token; tokenExp = Date.now() + (num(r.expires_in) || 3600) * 1000 - 60000;
+      w.forEach(x => x.res());
+    },
+    error_callback: e => { const w = tokenWaiters; tokenWaiters = []; w.forEach(x => x.rej(new Error(e?.type === "popup_closed" ? "Anmeldefenster wurde geschlossen." : e?.type === "popup_failed_to_open" ? "Anmeldefenster wurde blockiert. Bitte Pop-ups für diese Seite erlauben." : "Google-Anmeldung fehlgeschlagen."))); }
+  });
+}
+// Muss direkt aus einem Klick/Tastendruck aufgerufen werden (Pop-up-Blocker).
+function requestToken(prompt) {
+  if (TEST) { token = TEST.token; tokenExp = Date.now() + 3600e3; return Promise.resolve(); }
+  ensureTokenClient();
+  return new Promise((res, rej) => {
+    tokenWaiters.push({ res, rej });
+    if (tokenWaiters.length > 1) return;
+    const hint = ls.get(LSK.email) || undefined;
+    tokenClient.requestAccessToken({ prompt, login_hint: hint });
+  });
+}
+let refreshing = false;
+function maybeRefreshToken() { // bei jeder Bedienung: Token vor Ablauf erneuern
+  if (!dek || refreshing || TEST) return;
+  if (token && Date.now() < tokenExp - 10 * 60000) return;
+  refreshing = true;
+  requestToken("").then(() => { refreshing = false; if (dirty.size) scheduleSave(100); }).catch(() => { refreshing = false; });
+}
+
+// ---------- Google Drive ----------
+async function api(method, url, body, headers = {}) {
+  if (!token || Date.now() > tokenExp) { token = null; throw new AuthError(); }
+  const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 45000);
+  let r;
+  try { r = await fetch(url, { method, headers: { Authorization: "Bearer " + token, ...headers }, body, signal: ctrl.signal, cache: "no-store" }); }
+  catch (e) { throw new Error(navigator.onLine === false ? "Keine Internetverbindung" : "Google Drive nicht erreichbar"); }
+  finally { clearTimeout(t); }
+  if (r.status === 401) { token = null; throw new AuthError(); }
+  if (!r.ok) { let m = ""; try { m = (await r.json()).error?.message || ""; } catch {} throw new Error(`Google Drive Fehler ${r.status}${m ? ": " + m : ""}`); }
+  return r;
+}
+async function listFiles() {
+  const out = []; let pt = "";
+  do {
+    const u = `${DRIVE}/drive/v3/files?spaces=appDataFolder&pageSize=1000&fields=${encodeURIComponent("nextPageToken,files(id,name,modifiedTime,size)")}${pt ? "&pageToken=" + encodeURIComponent(pt) : ""}`;
+    const j = await (await api("GET", u)).json(); out.push(...(j.files || [])); pt = j.nextPageToken;
+  } while (pt);
+  return out;
+}
+const downloadFile = async id => (await api("GET", `${DRIVE}/drive/v3/files/${encodeURIComponent(id)}?alt=media`)).text();
+async function createFile(name, text) {
+  const bd = "vnr" + randHex(12);
+  const meta = { name, parents: ["appDataFolder"], mimeType: "application/json" };
+  const body = `--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${bd}\r\nContent-Type: application/json\r\n\r\n${text}\r\n--${bd}--`;
+  return (await api("POST", `${DRIVE}/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime,size`, body, { "Content-Type": "multipart/related; boundary=" + bd })).json();
+}
+const updateFile = async (id, text) => (await api("PATCH", `${DRIVE}/upload/drive/v3/files/${encodeURIComponent(id)}?uploadType=media&fields=id,name,modifiedTime,size`, text, { "Content-Type": "application/json" })).json();
+const getEmail = async () => { try { return (await (await api("GET", `${DRIVE}/drive/v3/about?fields=user(emailAddress)`)).json()).user?.emailAddress || ""; } catch (e) { if (e.auth) throw e; return ""; } };
+
+// ---------- Datenhaltung ----------
+let dek = null, vault = null, vaultMeta = null;
+const logs = new Map();        // Schlüssel -> Op-Liste. Eigene Dateien: Dateiname, fremde: "r:"+fileId
+const fileMeta = new Map();    // eigener Dateiname -> Drive-Metadaten
+const remoteMeta = new Map();  // fremde fileId -> modifiedTime
+const confirmed = new Map();   // eigener Dateiname -> Anzahl bestätigt gespeicherter Ops
+const dirty = new Set();
+const blocked = new Set();     // eigene Dateien, die nicht gelesen werden konnten -> nie überschreiben
+const readErrors = [];
+let db = emptyDb();
+let lastSaveOk = null, syncState = "ok", syncMsg = "", retryDelay = 0, saveTimer = null, saving = false;
+
+function emptyDb() { return { events: new Map(), sessions: new Map(), appointments: new Map(), settings: new Map(), devices: new Map() }; }
+const FILE_RE = /^(log|imp)_([a-f0-9]{12}|legacy)_([0-9A-Za-z-]+)\.json$/;
+const altNames = new Map();
+function fileForOp(t) {
+  const base = `log_${deviceId}_${t.slice(0, 7)}.json`;
+  if (!blocked.has(base)) return base;
+  if (!altNames.has(base)) altNames.set(base, `log_${deviceId}_${t.slice(0, 7)}-b${randHex(3)}.json`);
+  return altNames.get(base);
+}
+
+function applyOp(d, o) {
+  const coll = d[o.c]; if (!coll) return;
+  const prev = coll.get(o.r) || { id: o.r, _created: o.t, _dev: o.d };
+  coll.set(o.r, Object.assign({}, prev, o.p, { _updated: o.t }));
+}
+function allOps(until) {
+  const seen = new Set(), all = [];
+  for (const ops of logs.values()) for (const o of ops) { if (seen.has(o.i)) continue; seen.add(o.i); if (!until || o.t <= until) all.push(o); }
+  all.sort((a, b) => a.t < b.t ? -1 : a.t > b.t ? 1 : a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
+  return all;
+}
+function buildDb(until) { const d = emptyDb(); for (const o of allOps(until)) applyOp(d, o); return d; }
+function rebuild() { db = buildDb(); }
+
+function addOps(list) {
+  const t = nowIso();
+  for (const x of list) {
+    const o = { i: uid(), t, d: deviceId, c: x.c, r: x.r, p: x.p };
+    const name = fileForOp(t);
+    if (!logs.has(name)) logs.set(name, []);
+    logs.get(name).push(o); dirty.add(name);
+    applyOp(db, o);
+  }
+  persistPending(); scheduleSave(); renderAll();
+}
+const put = (c, r, p) => addOps([{ c, r, p }]);
+const live = c => [...db[c].values()].filter(r => !r._del);
+const S = () => Object.assign({}, DEFAULTS, db.settings.get("main") || {});
+
+function unsavedCount() { let n = 0; for (const name of dirty) n += (logs.get(name)?.length || 0) - (confirmed.get(name) || 0); return Math.max(0, n); }
+
+// Ungespeicherte Ops verschlüsselt lokal vorhalten (falls Tab geschlossen wird, bevor Drive bestätigt)
+let pendingChain = Promise.resolve();
+function persistPending() {
+  if (!dek) return;
+  const pend = [];
+  for (const name of dirty) { const ops = logs.get(name) || []; pend.push(...ops.slice(confirmed.get(name) || 0)); }
+  const key = LSK.pending + deviceId, vid = vault?.id;
+  pendingChain = pendingChain.then(async () => { if (!pend.length) { ls.del(key); return; } ls.set(key, JSON.stringify({ vid, data: await seal(dek, pend) })); }).catch(() => {});
+}
+async function restorePending() {
+  const raw = ls.get(LSK.pending + deviceId); if (!raw) return 0;
+  try {
+    const w = JSON.parse(raw); if (w.vid !== vault.id) return 0;
+    const ops = await unseal(dek, w.data); const have = new Set(allOps().map(o => o.i)); let n = 0;
+    for (const o of ops) { if (have.has(o.i)) continue; const name = fileForOp(o.t); if (!logs.has(name)) logs.set(name, []); logs.get(name).push(o); dirty.add(name); n++; }
+    return n;
+  } catch { return 0; }
+}
+
+function scheduleSave(delay = 600) { clearTimeout(saveTimer); if (syncState !== "error" && syncState !== "auth") setSync("saving"); saveTimer = setTimeout(flush, delay); }
+async function flush() {
+  if (saving) { scheduleSave(400); return; }
+  if (!dirty.size) { setSync("ok"); return; }
+  saving = true;
+  try {
+    for (const name of [...dirty]) {
+      const ops = logs.get(name); const len = ops.length;
+      const text = await seal(dek, { format: "vnr-log", v: 1, dev: deviceId, ops: ops.slice(0, len) });
+      const meta = fileMeta.get(name);
+      const res = meta ? await updateFile(meta.id, text) : await createFile(name, text);
+      if (String(res.size) !== String(enc.encode(text).length)) throw new Error("Übertragung nicht bestätigt (Dateigröße weicht ab)");
+      fileMeta.set(name, res); confirmed.set(name, len);
+      if (ops.length === len) dirty.delete(name);
+    }
+    lastSaveOk = new Date(); retryDelay = 0;
+    persistPending();
+    if (dirty.size) { saving = false; scheduleSave(200); return; }
+    setSync("ok");
+  } catch (e) {
+    retryDelay = Math.min(60000, retryDelay ? retryDelay * 2 : 3000);
+    if (e.auth) setSync("auth", "Google-Verbindung erneuern");
+    else setSync(navigator.onLine === false ? "offline" : "error", e.message);
+    clearTimeout(saveTimer); saveTimer = setTimeout(flush, retryDelay);
+  } finally { saving = false; renderSyncBits(); }
+}
+function setSync(state, msg = "") { syncState = state; syncMsg = msg; renderSyncBits(); }
+
+async function loadAll(isRefresh = false) {
+  const list = await listFiles();
+  const todo = [];
+  for (const f of list) {
+    const m = FILE_RE.exec(f.name); if (!m) continue;
+    if (m[2] === deviceId) { if (isRefresh) continue; todo.push({ f, own: true }); }
+    else if (remoteMeta.get(f.id) !== f.modifiedTime) todo.push({ f, own: false });
+  }
+  let changed = false;
+  for (let i = 0; i < todo.length; i += 4) {
+    await Promise.all(todo.slice(i, i + 4).map(async ({ f, own }) => {
+      let data;
+      try { data = await unseal(dek, await downloadFile(f.id)); }
+      catch (e) { if (e.auth) throw e; if (own) blocked.add(f.name); readErrors.push(f.name); return; }
+      const ops = Array.isArray(data.ops) ? data.ops : [];
+      if (own) {
+        const ex = logs.get(f.name);
+        if (ex) { const ids = new Set(ex.map(o => o.i)); for (const o of ops) if (!ids.has(o.i)) ex.push(o); ex.sort((a, b) => a.t < b.t ? -1 : 1); dirty.add(f.name); }
+        else { logs.set(f.name, ops); confirmed.set(f.name, ops.length); }
+        const pm = fileMeta.get(f.name);
+        if (!pm || pm.modifiedTime < f.modifiedTime) fileMeta.set(f.name, f);
+      } else { logs.set("r:" + f.id, ops); remoteMeta.set(f.id, f.modifiedTime); }
+      changed = true;
+    }));
+  }
+  return changed;
+}
+let pollTimer = null, lastPoll = 0;
+async function poll() {
+  if (!dek || !token || document.hidden) return;
+  lastPoll = Date.now();
+  try { if (await loadAll(true)) { rebuild(); renderAll(); } if (syncState === "error" && !dirty.size) setSync("ok"); }
+  catch (e) { if (e.auth) setSync(dirty.size ? "auth" : syncState, "Google-Verbindung erneuern"); }
+  renderSyncBits();
+}
+
+// ---------- Anmeldung / Tresor ----------
+function gateMsg(text, kind = "danger") { const el = $("#gateMsg"); el.hidden = !text; el.className = "notice " + kind; el.textContent = text || ""; }
+let vaultMode = "unlock";
+async function onGoogleClick() {
+  gateMsg("");
+  if (!TEST && !clientId()) {
+    const v = $("#clientIdInput").value.trim();
+    if (!/\.apps\.googleusercontent\.com$/.test(v)) { gateMsg("Bitte eine gültige Client-ID eintragen (endet auf .apps.googleusercontent.com)."); return; }
+    ls.set(LSK.clientId, v);
+  }
+  const btn = $("#googleBtn"); btn.disabled = true; btn.textContent = "Anmeldung läuft …";
+  try {
+    await requestToken(ls.get(LSK.email) ? "" : "select_account");
+    const email = await getEmail(); if (email) ls.set(LSK.email, email);
+    await findVault();
+  } catch (e) { gateMsg(e.message); btn.disabled = false; btn.textContent = "Mit Google anmelden"; }
+}
+async function findVault() {
+  const list = await listFiles();
+  const vf = list.filter(f => f.name === "vault.json");
+  if (vf.length) {
+    const vs = [];
+    for (const f of vf) { try { vs.push({ f, v: JSON.parse(await downloadFile(f.id)) }); } catch (e) { if (e.auth) throw e; } }
+    vs.sort((a, b) => (a.v.createdAt || "").localeCompare(b.v.createdAt || ""));
+    if (!vs.length) throw new Error("Schlüsseldatei in Google Drive ist beschädigt.");
+    vault = vs[0].v; vaultMeta = vs[0].f;
+    const rem = await idbGet("dek:" + vault.id);
+    if (rem && rem.key) {
+      try { dek = rem.key; await verifyKey(list); gateMsg("Gerät erkannt, Daten werden geladen …", "info"); await openApp(true); return; }
+      catch { dek = null; await idbDel("dek:" + vault.id); }
+    }
+    showVaultForm("unlock");
+  } else showVaultForm("create");
+}
+async function verifyKey(list) {
+  const f = list.find(x => FILE_RE.test(x.name)); if (!f) return;
+  await unseal(dek, await downloadFile(f.id));
+}
+function showVaultForm(mode) {
+  vaultMode = mode;
+  $("#gateGoogle").hidden = true; $("#vaultForm").hidden = false;
+  $("#vaultTitle").textContent = mode === "create" ? "Neues Anrufbuch einrichten" : "Anrufbuch entsperren";
+  $("#vaultText").textContent = mode === "create"
+    ? "Lege ein Passwort fest (mindestens 12 Zeichen). Es verschlüsselt alle Daten. Schreib es auf Papier und bewahre es sicher auf: Ohne dieses Passwort sind die Daten verloren, auch für mich nicht wiederherstellbar."
+    : `Angemeldet als ${ls.get(LSK.email) || "Google-Konto"}. Gib dein Passwort ein.`;
+  $("#vaultPw2Wrap").hidden = mode !== "create";
+  $("#vaultBtn").textContent = mode === "create" ? "Anrufbuch anlegen" : "Entsperren";
+  $("#deviceNameInput").value = ls.get(LSK.deviceName) || "";
+  $("#deviceNameWrap").hidden = !!ls.get(LSK.deviceName) && mode !== "create";
+  setTimeout(() => $("#vaultPw").focus(), 30);
+}
+async function onVaultSubmit(e) {
+  e.preventDefault(); gateMsg("");
+  const pw = $("#vaultPw").value, name = $("#deviceNameInput").value.trim();
+  if (!ls.get(LSK.deviceName) && !name) { gateMsg("Bitte einen Namen für dieses Gerät eintragen."); return; }
+  if (name) ls.set(LSK.deviceName, name.slice(0, 30));
+  const btn = $("#vaultBtn"); btn.disabled = true;
+  try {
+    if (vaultMode === "create") {
+      if (pw.length < 12) throw new Error("Das Passwort muss mindestens 12 Zeichen haben.");
+      if (pw !== $("#vaultPw2").value) throw new Error("Die Passwörter stimmen nicht überein.");
+      btn.textContent = "Wird angelegt …";
+      const again = (await listFiles()).some(f => f.name === "vault.json");
+      if (again) { btn.disabled = false; await findVault(); throw new Error("Auf einem anderen Gerät wurde inzwischen ein Anrufbuch angelegt. Bitte mit dessen Passwort entsperren."); }
+      const raw = randBytes(32);
+      vault = { format: "vnr-tracker-vault", v: 1, id: randHex(8), createdAt: nowIso(), ...(await wrapRaw(raw, pw)) };
+      dek = await importDek(raw); raw.fill(0);
+      vaultMeta = await createFile("vault.json", JSON.stringify(vault));
+    } else {
+      btn.textContent = "Wird entsperrt …";
+      let raw; try { raw = await unwrapRaw(vault, pw); } catch { throw new Error("Falsches Passwort."); }
+      dek = await importDek(raw); raw.fill(0);
+    }
+    if ($("#rememberDevice").checked) await idbSet("dek:" + vault.id, { key: dek, at: nowIso() });
+    $("#vaultPw").value = ""; $("#vaultPw2").value = "";
+    await openApp(false);
+  } catch (err) { gateMsg(err.auth ? "Google-Sitzung abgelaufen, bitte Seite neu laden." : err.message); btn.disabled = false; btn.textContent = vaultMode === "create" ? "Anrufbuch anlegen" : "Entsperren"; }
+}
+async function openApp() {
+  gateMsg("Daten werden geladen …", "info");
+  await loadAll(false);
+  const restored = await restorePending();
+  rebuild();
+  const dev = db.devices.get(deviceId);
+  const name = ls.get(LSK.deviceName) || "Gerät";
+  if (!dev || dev.name !== name || localDate(dev.lastSeen) !== today()) put("devices", deviceId, { name, lastSeen: nowIso(), platform: navigator.platform || "" });
+  if (dirty.size) scheduleSave(100);
+  $("#gate").hidden = true; $("#app").hidden = false;
+  initForms(); renderAll();
+  if (restored) toast(`${restored} zuvor nicht übertragene Einträge werden jetzt gespeichert.`);
+  if (readErrors.length) toast(`${readErrors.length} Datei(en) konnten nicht gelesen werden – siehe Daten & Sicherheit.`, true);
+  pollTimer = setInterval(poll, 60000);
+  setSync(dirty.size ? "saving" : "ok");
+}
+
+// ---------- Telefonie ----------
+function counts(events) { const o = {}; Object.keys(LABELS).forEach(k => o[k] = 0); for (const e of events) if (o[e.type] !== undefined) o[e.type]++; o.calls = o.AV + o.K + o.QK; return o; }
+const todayEvents = () => live("events").filter(e => e.date === today());
+function recordEvent(type, extra = {}) {
+  const id = uid();
+  put("events", id, { type, date: today(), ts: nowIso(), product: S().product, dev: deviceId, ...extra });
+  toast(`${LABELS[type]} erfasst`);
+}
+function undoLast() {
+  const ev = todayEvents().sort((a, b) => b.ts.localeCompare(a.ts))[0]; if (!ev) return;
+  const ops = [{ c: "events", r: ev.id, p: { _del: true } }];
+  if (ev.type === "T" && ev.appointmentId) {
+    if (!confirm("Der letzte Eintrag ist ein Termin. Termin und Zählung zurücknehmen?")) return;
+    ops.push({ c: "appointments", r: ev.appointmentId, p: { _del: true } });
+  }
+  addOps(ops); toast("Letzten Eintrag zurückgenommen");
+}
+function activeSession() { return live("sessions").filter(s => !s.endAt).sort((a, b) => (b.startAt || "").localeCompare(a.startAt || ""))[0] || null; }
+function elapsedMs(a, at = Date.now()) { if (!a) return 0; const end = a.pausedAt ? new Date(a.pausedAt).getTime() : at; return Math.max(0, end - new Date(a.startAt).getTime() - num(a.pauseMs)); }
+function sessionMinutes(s) { return s.endAt ? num(s.minutes) : elapsedMs(s) / 60000; }
+function startTimer() {
+  const a = activeSession();
+  if (!a) put("sessions", uid(), { date: today(), startAt: nowIso(), pauseMs: 0, pausedAt: null, endAt: null, dev: deviceId });
+  else if (a.pausedAt) put("sessions", a.id, { pauseMs: num(a.pauseMs) + (Date.now() - new Date(a.pausedAt).getTime()), pausedAt: null });
+}
+function pauseTimer() { const a = activeSession(); if (a && !a.pausedAt) put("sessions", a.id, { pausedAt: nowIso() }); }
+function endTimer(endAtIso) {
+  const a = activeSession(); if (!a) return;
+  const endAt = endAtIso || nowIso(); const endMs = new Date(endAt).getTime();
+  let pauseMs = num(a.pauseMs); if (a.pausedAt) pauseMs += Math.max(0, endMs - new Date(a.pausedAt).getTime());
+  const minutes = Math.max(0, (endMs - new Date(a.startAt).getTime() - pauseMs) / 60000);
+  put("sessions", a.id, { endAt, pausedAt: null, pauseMs, minutes });
+  toast("Arbeitszeit gespeichert");
+}
+async function fixStaleSession() {
+  const a = activeSession(); if (!a) return;
+  const r = await ask("Arbeitsende nachtragen", `Die Arbeitszeit vom ${fmtDate(a.date)} (Beginn ${fmtTime(a.startAt)}) wurde nicht beendet.`, [{ name: "end", label: "Ende um", type: "time", value: a.pausedAt ? fmtTime(a.pausedAt) : "" }]);
+  if (!r || !r.end) return;
+  const end = new Date(`${a.date}T${r.end}:00`);
+  if (end <= new Date(a.startAt)) { toast("Ende muss nach dem Beginn liegen", true); return; }
+  endTimer(end.toISOString());
+}
+
+// ---------- Termine ----------
+function ladderNext(demoIso, from = today()) {
+  const d0 = localDate(demoIso) || today();
+  for (const n of LADDER) { const c = addDays(d0, n); if (c > from) return c; }
+  let c = addDays(d0, LADDER[LADDER.length - 1]);
+  while (c <= from) c = addDays(c, 180);
+  return c;
+}
+const custLabel = a => a.company && a.email ? `${a.company} · ${a.email}` : (a.email || a.company || (a.crmLink ? "CRM-Link" : "ohne Kennung"));
+function commAmount(a) { return round2(num(a.paidSum) * num(a.commRate ?? S().commissionRate) / 100); }
+function demoClass(s) { return s === "stattgefunden" ? "done" : ["noshow", "abgesagt"].includes(s) ? "bad" : s === "verschoben" ? "warn" : ""; }
+function dealClass(s) { return s === "bezahlt" ? "done" : s === "verloren" ? "bad" : ["angebot", "vertrag"].includes(s) ? "warn" : ""; }
+
+function fillSelect(el, entries, withAll) {
+  el.innerHTML = (withAll ? `<option value="">${withAll}</option>` : "") + entries.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("");
+}
+let formsReady = false;
+function initForms() {
+  if (formsReady) return; formsReady = true;
+  const P = PRODUCTS.map(p => [p, p]);
+  fillSelect($("#product"), P); fillSelect($("#fProduct"), P); fillSelect($("#apProduct"), P, "Alle"); fillSelect($("#arProduct"), P, "Alle");
+  fillSelect($("#fSource"), SOURCES.map(s => [s, s]));
+  fillSelect($("#fDemo"), Object.entries(DEMO)); fillSelect($("#apDemo"), Object.entries(DEMO), "Alle");
+  fillSelect($("#fDeal"), Object.entries(DEAL)); fillSelect($("#apDeal"), Object.entries(DEAL), "Alle");
+  fillSelect($("#fFeeStatus"), Object.entries(PAY)); fillSelect($("#fCommStatus"), Object.entries(PAY));
+  fillSelect($("#arType"), Object.entries(LABELS), "Alle");
+  $("#manualDate").value = today();
+  setRange("an", "month"); setRange("ar", "all");
+}
+
+function openAppointment(id = "") {
+  const a = id ? db.appointments.get(id) : null; const s = S();
+  $("#apId").value = a?.id || "";
+  $("#apTitle").textContent = a ? "Termin bearbeiten" : "Termin erfassen";
+  $("#fCrm").value = a?.crmLink || ""; $("#fEmail").value = a?.email || ""; $("#fCompany").value = a?.company || "";
+  $("#fProduct").value = a?.product || s.product;
+  $("#fDate").value = toLocalInput(a?.appointmentDate || new Date(Date.now() + 86400000).toISOString());
+  $("#fSource").value = a?.source || SOURCES[0]; $("#fDemo").value = a?.demoStatus || "offen"; $("#fNotes").value = a?.notes || "";
+  $("#fDeal").value = a?.dealStatus || "offen"; $("#fNext").value = a?.nextCheck || "";
+  $("#fContractDate").value = a?.contractDate || ""; $("#fContractValue").value = a?.contractValue ?? "";
+  $("#fPaidAt").value = a?.customerPaidAt || ""; $("#fPaidSum").value = a?.paidSum ?? "";
+  $("#fFee").value = a?.feeAmount ?? s.feeAmount; $("#fFeeStatus").value = a?.feeStatus || "offen"; $("#fFeeInv").value = a?.feeInvoiceNo || ""; $("#fFeeInvAt").value = a?.feeInvoicedAt || ""; $("#fFeePaidAt").value = a?.feePaidAt || "";
+  $("#fRate").value = a?.commRate ?? s.commissionRate; $("#fCommStatus").value = a?.commStatus || "offen"; $("#fCommInv").value = a?.commInvoiceNo || ""; $("#fCommInvAt").value = a?.commInvoicedAt || ""; $("#fCommPaidAt").value = a?.commPaidAt || "";
+  $("#dealDetails").open = !!a && a.demoStatus === "stattgefunden"; $("#payDetails").open = false;
+  $("#historyDetails").hidden = !a; $("#historyDetails").open = false;
+  $("#apDelete").hidden = !a; $("#apError").hidden = true;
+  if (a) renderHistory(a.id);
+  updateCommCalc();
+  $("#apDialog").showModal();
+  setTimeout(() => (a ? $("#fDemo") : $("#fCrm")).focus(), 30);
+}
+function updateCommCalc() { const v = num($("#fPaidSum").value) * num($("#fRate").value) / 100; $("#commCalc").textContent = num($("#fPaidSum").value) ? `Provision: ${euro(round2(v))} (${deNum($("#fRate").value, 1)} % vom Auftragswert 1. Jahr ${euro($("#fPaidSum").value)})` : "Provision wird berechnet, sobald der Auftragswert für das erste Jahr eingetragen ist."; }
+function smartPaste(e) {
+  const text = (e.clipboardData || window.clipboardData)?.getData("text") || "";
+  const url = (text.match(URL_RE) || [])[0], mail = (text.match(EMAIL_RE) || [])[0];
+  if (url && mail && text.trim() !== url && text.trim() !== mail) {
+    e.preventDefault(); $("#fCrm").value = url; $("#fEmail").value = mail; toast("Link und E-Mail übernommen");
+  }
+}
+function saveAppointment(e) {
+  e.preventDefault();
+  const id = $("#apId").value, old = id ? db.appointments.get(id) : null;
+  const err = m => { const el = $("#apError"); el.textContent = m; el.hidden = false; };
+  const link = $("#fCrm").value.trim(), email = $("#fEmail").value.trim();
+  if (link && !safeUrl(link)) return err("Der CRM-Link muss mit http:// oder https:// beginnen.");
+  if (email && !EMAIL_RE.test(email)) return err("Die E-Mail-Adresse sieht nicht gültig aus.");
+  if (!$("#fDate").value) return err("Bitte Datum und Uhrzeit der Demo eintragen.");
+  if (!link && !email && !$("#fCompany").value.trim() && !confirm("Ohne E-Mail, CRM-Link oder Firma kannst du diesen Termin später nicht im CRM wiederfinden. Trotzdem speichern?")) return;
+  const optNum = v => v === "" ? null : num(v);
+  const p = {
+    crmLink: link, email, company: $("#fCompany").value.trim(), product: $("#fProduct").value,
+    appointmentDate: new Date($("#fDate").value).toISOString(), source: $("#fSource").value, notes: $("#fNotes").value.trim(),
+    demoStatus: $("#fDemo").value, dealStatus: $("#fDeal").value, nextCheck: $("#fNext").value || null,
+    contractDate: $("#fContractDate").value || null, contractValue: optNum($("#fContractValue").value),
+    customerPaidAt: $("#fPaidAt").value || null, paidSum: optNum($("#fPaidSum").value),
+    feeAmount: num($("#fFee").value), feeStatus: $("#fFeeStatus").value, feeInvoiceNo: $("#fFeeInv").value.trim(), feeInvoicedAt: $("#fFeeInvAt").value || null, feePaidAt: $("#fFeePaidAt").value || null,
+    commRate: num($("#fRate").value), commStatus: $("#fCommStatus").value, commInvoiceNo: $("#fCommInv").value.trim(), commInvoicedAt: $("#fCommInvAt").value || null, commPaidAt: $("#fCommPaidAt").value || null
+  };
+  if (p.dealStatus === "bezahlt" && !num(p.paidSum)) return err("Bei „Kunde hat bezahlt“ bitte den Auftragswert für das erste Jahr eintragen.");
+  if (p.dealStatus === "bezahlt" && !p.customerPaidAt) p.customerPaidAt = today();
+  if (p.demoStatus === "stattgefunden" && !p.nextCheck && !["bezahlt", "verloren"].includes(p.dealStatus)) p.nextCheck = ladderNext(p.appointmentDate);
+  if (old) {
+    const diff = {}; for (const k of Object.keys(p)) if (JSON.stringify(old[k] ?? null) !== JSON.stringify(p[k] ?? null) && !(old[k] === undefined && (p[k] === "" || p[k] === null))) diff[k] = p[k];
+    if (Object.keys(diff).length) put("appointments", id, diff);
+    toast(Object.keys(diff).length ? "Termin aktualisiert" : "Keine Änderung");
+  } else {
+    const nid = uid();
+    addOps([
+      { c: "appointments", r: nid, p: { ...p, createdAt: nowIso() } },
+      { c: "events", r: uid(), p: { type: "T", date: today(), ts: nowIso(), product: p.product, appointmentId: nid, dev: deviceId } }
+    ]);
+    toast("Termin gespeichert");
+  }
+  $("#apDialog").close();
+}
+function deleteAppointment() {
+  const id = $("#apId").value; if (!id) return;
+  if (!confirm("Diesen Termin löschen? (Er bleibt im Protokoll und kann wiederhergestellt werden.)")) return;
+  const ops = [{ c: "appointments", r: id, p: { _del: true } }];
+  const evs = live("events").filter(e => e.appointmentId === id);
+  if (evs.length && confirm("Soll auch die Zählung „Termin“ vom Buchungstag entfernt werden? (Nur wählen, wenn der Termin versehentlich erfasst wurde.)")) evs.forEach(e => ops.push({ c: "events", r: e.id, p: { _del: true } }));
+  addOps(ops); $("#apDialog").close(); toast("Termin gelöscht");
+}
+function renderHistory(id) {
+  const ops = allOps().filter(o => o.c === "appointments" && o.r === id);
+  const devName = d => db.devices.get(d)?.name || (d === "legacy" ? "Alter Tracker" : "Gerät");
+  $("#historyList").innerHTML = ops.slice().reverse().map(o => {
+    const parts = Object.entries(o.p).map(([k, v]) => {
+      let val = v; if (k === "demoStatus") val = DEMO[v] || v; else if (k === "dealStatus") val = DEAL[v] || v; else if (/Status$/.test(k)) val = PAY[v] || v; else if (k === "appointmentDate") val = fmtDateTime(v); else if (k === "_del") val = v ? "ja" : "wiederhergestellt";
+      return `${esc(FIELD_LABELS[k] || k)}: <b>${esc(val === null || val === "" ? "–" : val)}</b>`;
+    }).join(", ");
+    return `<div><span class="muted">${fmtDateTime(o.t)} · ${esc(devName(o.d))}</span><br>${parts}</div>`;
+  }).join("") || "<div>Keine Einträge</div>";
+}
+
+// ---------- Prüfliste ----------
+function checkLists() {
+  const now = new Date().toISOString(), t = today();
+  const aps = live("appointments");
+  const demo = aps.filter(a => ["offen", "verschoben"].includes(a.demoStatus || "offen") && a.appointmentDate && a.appointmentDate < now).sort((a, b) => a.appointmentDate.localeCompare(b.appointmentDate));
+  const deal = aps.filter(a => a.demoStatus === "stattgefunden" && ["offen", "angebot", "vertrag"].includes(a.dealStatus || "offen") && (!a.nextCheck || a.nextCheck <= t)).sort((a, b) => (a.nextCheck || "").localeCompare(b.nextCheck || ""));
+  return { demo, deal };
+}
+function itemHead(a, extra) {
+  return `<div><div class="who">${esc(custLabel(a))}</div><div class="meta">${esc(a.product)} · Demo ${fmtDateTime(a.appointmentDate)}${extra ? " · " + extra : ""}</div>${a.notes ? `<div class="meta">${esc(a.notes.slice(0, 160))}</div>` : ""}</div>`;
+}
+const crmBtns = a => `${safeUrl(a.crmLink || "") ? `<button class="mini" data-act="crm" data-id="${a.id}">CRM öffnen</button>` : ""}${a.email ? `<button class="mini" data-act="mail" data-id="${a.id}">E-Mail kopieren</button>` : ""}<button class="mini" data-act="edit" data-id="${a.id}">Bearbeiten</button>`;
+function renderCheck() {
+  const { demo, deal } = checkLists();
+  $("#checkDemo").innerHTML = demo.length ? demo.map(a => `<div class="check-item">${itemHead(a, a.demoStatus === "verschoben" ? "verschoben" : "")}<div class="row-actions">${crmBtns(a)}<button class="mini green" data-act="demoYes" data-id="${a.id}">Stattgefunden</button><button class="mini" data-act="demoNoshow" data-id="${a.id}">No-Show</button><button class="mini" data-act="demoMove" data-id="${a.id}">Neuer Termin …</button><button class="mini danger" data-act="demoCancel" data-id="${a.id}">Abgesagt</button></div></div>`).join("") : `<div class="empty">Nichts offen.</div>`;
+  $("#checkDeal").innerHTML = deal.length ? deal.map(a => `<div class="check-item">${itemHead(a, `${DEAL[a.dealStatus || "offen"]}${a.nextCheck ? " · fällig seit " + fmtDate(a.nextCheck) : ""}`)}<div class="row-actions">${crmBtns(a)}<button class="mini" data-act="dealOpen" data-id="${a.id}">Noch offen</button>${a.dealStatus !== "angebot" && a.dealStatus !== "vertrag" ? `<button class="mini" data-act="dealOffer" data-id="${a.id}">Angebot</button>` : ""}${a.dealStatus !== "vertrag" ? `<button class="mini" data-act="dealContract" data-id="${a.id}">Vertrag unterschrieben</button>` : ""}<button class="mini green" data-act="dealPaid" data-id="${a.id}">Kunde hat bezahlt …</button><button class="mini danger" data-act="dealLost" data-id="${a.id}">Verloren</button><button class="mini" data-act="dealDate" data-id="${a.id}">Wiedervorlage am …</button></div></div>`).join("") : `<div class="empty">Nichts fällig.</div>`;
+  const n = demo.length + deal.length;
+  $("#checkBadge").hidden = !n; $("#checkBadge").textContent = n;
+  const h = $("#checkHint"); h.hidden = !n; h.textContent = `${n} Termin${n === 1 ? "" : "e"} zu prüfen (Reiter „Zu prüfen“).`;
+}
+async function checkAction(act, id) {
+  const a = db.appointments.get(id); if (!a) return;
+  const t = today();
+  switch (act) {
+    case "crm": { const u = safeUrl(a.crmLink || ""); if (u) window.open(u, "_blank", "noopener,noreferrer"); return; }
+    case "mail": try { await navigator.clipboard.writeText(a.email); toast("E-Mail kopiert"); } catch { prompt("E-Mail zum Kopieren:", a.email); } return;
+    case "edit": openAppointment(id); return;
+    case "demoYes": put("appointments", id, { demoStatus: "stattgefunden", feeStatus: a.feeStatus || "offen", nextCheck: ladderNext(a.appointmentDate) }); toast(`Demo bestätigt – ${euro(a.feeAmount ?? S().feeAmount)} Pauschale fällig`); return;
+    case "demoNoshow": put("appointments", id, { demoStatus: "noshow" }); toast("Als No-Show markiert"); return;
+    case "demoCancel": put("appointments", id, { demoStatus: "abgesagt" }); toast("Als abgesagt markiert"); return;
+    case "demoMove": {
+      const r = await ask("Neuer Demo-Termin", esc(custLabel(a)), [{ name: "d", label: "Demo am", type: "datetime-local", value: "", required: true }]);
+      if (r) { put("appointments", id, { demoStatus: "verschoben", appointmentDate: new Date(r.d).toISOString() }); toast("Termin verschoben"); }
+      return;
+    }
+    case "dealOpen": put("appointments", id, { nextCheck: ladderNext(a.appointmentDate, t) }); toast("Nächste Prüfung: " + fmtDate(ladderNext(a.appointmentDate, t))); return;
+    case "dealOffer": put("appointments", id, { dealStatus: "angebot", nextCheck: ladderNext(a.appointmentDate, t) }); toast("Angebot vermerkt"); return;
+    case "dealContract": {
+      const r = await ask("Vertrag unterschrieben", esc(custLabel(a)), [{ name: "d", label: "Unterschrieben am", type: "date", value: t, required: true }, { name: "v", label: "Vertragswert € (optional)", type: "number", value: a.contractValue ?? "" }]);
+      if (r) { put("appointments", id, { dealStatus: "vertrag", contractDate: r.d, contractValue: r.v === "" ? (a.contractValue ?? null) : num(r.v), nextCheck: addDays(t, 14) }); toast("Vertrag vermerkt – Zahlungseingang wird in 14 Tagen geprüft"); }
+      return;
+    }
+    case "dealPaid": {
+      const r = await ask("Kunde hat bezahlt", `${esc(custLabel(a))}<br>Provision: ${deNum(a.commRate ?? S().commissionRate, 1)} % vom Auftragswert des ersten Jahres, unabhängig davon, wie der Kunde zahlt.`, [{ name: "d", label: "Erste Zahlung des Kunden eingegangen am", type: "date", value: t, required: true }, { name: "s", label: "Auftragswert 1. Jahr €", type: "number", value: a.paidSum ?? "", required: true }]);
+      if (r) { if (!num(r.s)) { toast("Summe fehlt", true); return; } put("appointments", id, { dealStatus: "bezahlt", customerPaidAt: r.d, paidSum: num(r.s), commRate: a.commRate ?? S().commissionRate, commStatus: a.commStatus || "offen", nextCheck: null, contractDate: a.contractDate || r.d }); toast(`Provision ${euro(round2(num(r.s) * num(a.commRate ?? S().commissionRate) / 100))} fällig`); }
+      return;
+    }
+    case "dealLost": if (confirm("Als verloren markieren? Er erscheint dann nicht mehr zur Prüfung.")) { put("appointments", id, { dealStatus: "verloren", nextCheck: null }); toast("Als verloren markiert"); } return;
+    case "dealDate": {
+      const r = await ask("Wiedervorlage", esc(custLabel(a)), [{ name: "d", label: "Nächste Prüfung am", type: "date", value: ladderNext(a.appointmentDate, t), required: true }]);
+      if (r) { put("appointments", id, { nextCheck: r.d }); toast("Wiedervorlage " + fmtDate(r.d)); }
+      return;
+    }
+  }
+}
+
+// ---------- Termine-Liste ----------
+let apLimit = 200;
+function renderAppointments() {
+  const q = $("#apSearch").value.trim().toLowerCase(), fd = $("#apDemo").value, fl = $("#apDeal").value, fp = $("#apProduct").value;
+  const rows = live("appointments").filter(a => (!fd || (a.demoStatus || "offen") === fd) && (!fl || (a.dealStatus || "offen") === fl) && (!fp || a.product === fp) && (!q || [a.email, a.company, a.notes, a.crmLink].some(v => (v || "").toLowerCase().includes(q))))
+    .sort((a, b) => (b.appointmentDate || "").localeCompare(a.appointmentDate || ""));
+  $("#apCount").textContent = `${rows.length} Termin${rows.length === 1 ? "" : "e"}`;
+  $("#appointmentRows").innerHTML = rows.length ? rows.slice(0, apLimit).map(a => {
+    const prov = (a.demoStatus === "stattgefunden" ? num(a.feeAmount) : 0) + (a.dealStatus === "bezahlt" ? commAmount(a) : 0);
+    return `<tr><td class="nowrap">${fmtDateTime(a.appointmentDate)}<div class="muted small-text">gebucht ${fmtDate(localDate(a.createdAt))}</div></td><td style="word-break:break-all">${esc(custLabel(a))}</td><td>${esc(a.product)}</td><td><span class="status ${demoClass(a.demoStatus)}">${esc(DEMO[a.demoStatus || "offen"])}</span></td><td><span class="status ${dealClass(a.dealStatus)}">${esc(DEAL[a.dealStatus || "offen"])}</span></td><td class="nowrap">${a.nextCheck && !["bezahlt", "verloren"].includes(a.dealStatus) ? fmtDate(a.nextCheck) : "–"}</td><td class="right nowrap">${prov ? euro(prov) : "–"}</td><td><div class="row-actions">${crmBtns(a)}</div></td></tr>`;
+  }).join("") : `<tr><td colspan="8" class="empty">Keine Termine gefunden.</td></tr>`;
+  $("#apMore").innerHTML = rows.length > apLimit ? `<button class="btn" id="apMoreBtn" style="margin-top:10px">Weitere ${Math.min(200, rows.length - apLimit)} anzeigen</button>` : "";
+}
+
+// ---------- Provisionen ----------
+function provItems() {
+  const out = [];
+  for (const a of live("appointments")) {
+    if (a.demoStatus === "stattgefunden") out.push({ key: a.id + ":fee", a, kind: "fee", label: "Terminpauschale", date: localDate(a.appointmentDate), amount: num(a.feeAmount), status: a.feeStatus || "offen", inv: a.feeInvoiceNo, invAt: a.feeInvoicedAt, paidAt: a.feePaidAt });
+    if (a.dealStatus === "bezahlt" && num(a.paidSum) > 0) out.push({ key: a.id + ":comm", a, kind: "comm", label: `Provision ${deNum(a.commRate ?? S().commissionRate, 1)} % von ${euro(a.paidSum)}`, date: a.customerPaidAt || "", amount: commAmount(a), status: a.commStatus || "offen", inv: a.commInvoiceNo, invAt: a.commInvoicedAt, paidAt: a.commPaidAt });
+  }
+  return out;
+}
+const selected = { due: new Set(), inv: new Set() };
+function renderCommission() {
+  const items = provItems(), y = String(new Date().getFullYear());
+  const due = items.filter(i => i.status === "offen").sort((a, b) => a.date.localeCompare(b.date));
+  const inv = items.filter(i => i.status === "abgerechnet").sort((a, b) => (a.invAt || "").localeCompare(b.invAt || ""));
+  const paid = items.filter(i => i.status === "bezahlt").sort((a, b) => (b.paidAt || "").localeCompare(a.paidAt || ""));
+  const sum = l => l.reduce((t, i) => t + i.amount, 0);
+  $("#cDue").textContent = euro(sum(due)); $("#cInvoiced").textContent = euro(sum(inv));
+  $("#cPaidYear").textContent = euro(sum(paid.filter(i => (i.paidAt || "").startsWith(y)))); $("#cTotal").textContent = euro(sum(items));
+  for (const k of ["due", "inv"]) { const keys = new Set((k === "due" ? due : inv).map(i => i.key)); for (const s of [...selected[k]]) if (!keys.has(s)) selected[k].delete(s); }
+  const cb = (k, i) => `<input type="checkbox" data-sel="${k}" value="${i.key}" ${selected[k].has(i.key) ? "checked" : ""} aria-label="Auswählen">`;
+  const ed = i => `<button class="mini" data-act="edit" data-id="${i.a.id}">Termin</button>`;
+  $("#dueRows").innerHTML = due.length ? due.map(i => `<tr><td>${cb("due", i)}</td><td>${esc(i.label)}</td><td class="nowrap">${fmtDate(i.date)}</td><td style="word-break:break-all">${esc(custLabel(i.a))}</td><td>${esc(i.a.product)}</td><td class="right nowrap">${euro(i.amount)}</td><td>${ed(i)}</td></tr>`).join("") : `<tr><td colspan="7" class="empty">Nichts offen.</td></tr>`;
+  $("#invRows").innerHTML = inv.length ? inv.map(i => `<tr><td>${cb("inv", i)}</td><td>${esc(i.label)}</td><td>${esc(i.inv || "–")}</td><td class="nowrap">${fmtDate(i.invAt)}</td><td style="word-break:break-all">${esc(custLabel(i.a))}</td><td class="right nowrap">${euro(i.amount)}</td><td>${ed(i)}</td></tr>`).join("") : `<tr><td colspan="7" class="empty">Keine offenen Rechnungen.</td></tr>`;
+  $("#paidRows").innerHTML = paid.length ? paid.slice(0, 300).map(i => `<tr><td>${esc(i.label)}</td><td>${esc(i.inv || "–")}</td><td class="nowrap">${fmtDate(i.paidAt)}</td><td style="word-break:break-all">${esc(custLabel(i.a))}</td><td class="right nowrap">${euro(i.amount)}</td><td>${ed(i)}</td></tr>`).join("") : `<tr><td colspan="6" class="empty">Noch nichts.</td></tr>`;
+  $("#paidCount").textContent = `(${paid.length})`;
+  const selSum = sum(due.filter(i => selected.due.has(i.key)));
+  $("#dueSelSum").textContent = selected.due.size ? `${selected.due.size} ausgewählt · ${euro(selSum)}` : "";
+  $("#commBadge").hidden = !due.length; $("#commBadge").textContent = due.length;
+}
+async function markInvoiced() {
+  const items = provItems().filter(i => selected.due.has(i.key)); if (!items.length) { toast("Bitte Einträge auswählen", true); return; }
+  const r = await ask("Als abgerechnet markieren", `${items.length} Position(en), zusammen ${euro(items.reduce((t, i) => t + i.amount, 0))}.`, [{ name: "no", label: "Rechnungsnummer", type: "text", value: "", required: true }, { name: "d", label: "Rechnungsdatum", type: "date", value: today(), required: true }]);
+  if (!r) return;
+  addOps(items.map(i => ({ c: "appointments", r: i.a.id, p: i.kind === "fee" ? { feeStatus: "abgerechnet", feeInvoiceNo: r.no, feeInvoicedAt: r.d } : { commStatus: "abgerechnet", commInvoiceNo: r.no, commInvoicedAt: r.d } })));
+  selected.due.clear(); toast("Als abgerechnet markiert");
+}
+async function markPaid() {
+  const items = provItems().filter(i => selected.inv.has(i.key)); if (!items.length) { toast("Bitte Einträge auswählen", true); return; }
+  const r = await ask("Zahlung erhalten", `${items.length} Position(en), zusammen ${euro(items.reduce((t, i) => t + i.amount, 0))}.`, [{ name: "d", label: "Geld erhalten am", type: "date", value: today(), required: true }]);
+  if (!r) return;
+  addOps(items.map(i => ({ c: "appointments", r: i.a.id, p: i.kind === "fee" ? { feeStatus: "bezahlt", feePaidAt: r.d } : { commStatus: "bezahlt", commPaidAt: r.d } })));
+  selected.inv.clear(); toast("Als bezahlt markiert");
+}
+
+// ---------- Archiv ----------
+let arLimit = 500;
+function rangeOf(kind) {
+  const t = today(), d = new Date();
+  if (kind === "today") return [t, t];
+  if (kind === "week") { const wd = (d.getDay() + 6) % 7; return [addDays(t, -wd), t]; }
+  if (kind === "month") return [ymd(new Date(d.getFullYear(), d.getMonth(), 1)), t];
+  if (kind === "year") return [`${d.getFullYear()}-01-01`, t];
+  return ["", ""];
+}
+function setRange(prefix, kind) {
+  const [f, t] = rangeOf(kind);
+  if (prefix === "an") { $("#fromDate").value = f; $("#toDate").value = t; } else { $("#arFrom").value = f; $("#arTo").value = t; arLimit = 500; }
+}
+function renderArchive() {
+  const f = $("#arFrom").value || "0000-01-01", t = $("#arTo").value || "9999-12-31", p = $("#arProduct").value, ty = $("#arType").value;
+  const rows = live("events").filter(e => e.date >= f && e.date <= t && (!p || e.product === p) && (!ty || e.type === ty)).sort((a, b) => (b.ts || "").localeCompare(a.ts || ""));
+  const c = counts(rows);
+  $("#arCount").textContent = `${rows.length} Einträge · Gesamt (AV+K+QK) ${c.calls} · TF ${c.TF} · T ${c.T} · NT ${c.NT} · Absage ${c.ABSAGE} · E-Mail ${c.EMAIL}`;
+  const devName = d => db.devices.get(d)?.name || (d ? "–" : "Alter Tracker");
+  $("#arRows").innerHTML = rows.length ? rows.slice(0, arLimit).map(e => {
+    const a = e.appointmentId ? db.appointments.get(e.appointmentId) : null;
+    return `<tr><td class="nowrap">${fmtDate(e.date)}</td><td>${fmtTime(e.ts)}</td><td>${esc(LABELS[e.type] || e.type)}</td><td>${esc(e.product)}</td><td>${a ? `<button class="mini" data-act="edit" data-id="${a.id}">${esc(custLabel(a)).slice(0, 40)}</button>` : ""}</td><td class="muted">${esc(devName(e.dev))}</td><td><button class="mini danger" data-del-event="${e.id}">Löschen</button></td></tr>`;
+  }).join("") : `<tr><td colspan="7" class="empty">Keine Einträge im gewählten Zeitraum.</td></tr>`;
+  $("#arMore").innerHTML = rows.length > arLimit ? `<button class="btn" id="arMoreBtn" style="margin-top:10px">Weitere ${Math.min(500, rows.length - arLimit)} anzeigen</button>` : "";
+  const ses = live("sessions").filter(s => s.date >= f && s.date <= t).sort((a, b) => (b.startAt || "").localeCompare(a.startAt || ""));
+  $("#sesRows").innerHTML = ses.length ? ses.slice(0, 500).map(s => `<tr><td class="nowrap">${fmtDate(s.date)}</td><td>${fmtTime(s.startAt)}</td><td>${s.endAt ? fmtTime(s.endAt) : "<b>läuft</b>"}</td><td class="right">${Math.round(num(s.pauseMs) / 60000)} min</td><td class="right">${dur(sessionMinutes(s))}</td><td>${s.manual ? "manuell" : "Timer"}</td><td>${s.endAt ? `<button class="mini danger" data-del-session="${s.id}">Löschen</button>` : ""}</td></tr>`).join("") : `<tr><td colspan="7" class="empty">Keine Arbeitszeiten im Zeitraum.</td></tr>`;
+}
+
+// ---------- Auswertung ----------
+function renderAnalysis() {
+  const f = $("#fromDate").value || "0000-01-01", t = $("#toDate").value || "9999-12-31";
+  const inR = d => d && d >= f && d <= t;
+  const events = live("events").filter(e => inR(e.date)); const c = counts(events);
+  const ses = live("sessions").filter(s => inR(s.date)); const mins = ses.reduce((x, s) => x + sessionMinutes(s), 0);
+  const aps = live("appointments");
+  const demosDue = aps.filter(a => inR(localDate(a.appointmentDate)) && a.appointmentDate < nowIso());
+  const demosDone = demosDue.filter(a => a.demoStatus === "stattgefunden");
+  const demosNo = demosDue.filter(a => ["noshow", "abgesagt"].includes(a.demoStatus));
+  const fee = demosDone.reduce((x, a) => x + num(a.feeAmount), 0);
+  const comm = aps.filter(a => a.dealStatus === "bezahlt" && inR(a.customerPaidAt)).reduce((x, a) => x + commAmount(a), 0);
+  const received = provItems().filter(i => i.status === "bezahlt" && inR(i.paidAt)).reduce((x, i) => x + i.amount, 0);
+  $("#sumHours").textContent = dur(mins); $("#sumCalls").textContent = c.calls; $("#sumMeetings").textContent = c.T; $("#sumDemos").textContent = demosDone.length;
+  $("#sumFee").textContent = euro(fee); $("#sumComm").textContent = euro(comm); $("#sumReceived").textContent = euro(received);
+  $("#sumNtAbsEm").textContent = `${c.NT} / ${c.ABSAGE} / ${c.EMAIL}`;
+  const max = Math.max(c.calls, 1);
+  $("#funnelBars").innerHTML = [["Gesamtanrufe", c.calls], ["Kontakte (K+QK)", c.K + c.QK], ["QK", c.QK], ["Terminfragen", c.TF], ["Termine gebucht", c.T], ["Demos stattgef.", demosDone.length]].map(r => `<div class="bar-row"><span>${r[0]}</span><span class="bar"><i style="width:${Math.min(100, r[1] / max * 100)}%"></i></span><span class="bar-value">${r[1]}</span></div>`).join("");
+  const rate = (a, b) => b ? `${deNum(a / b * 100, 1)} %` : "–";
+  const decided = demosDone.length + demosNo.length;
+  const won = aps.filter(a => a.dealStatus === "bezahlt" && inR(localDate(a.appointmentDate))).length;
+  const doneInR = aps.filter(a => a.demoStatus === "stattgefunden" && inR(localDate(a.appointmentDate))).length;
+  $("#rates").innerHTML = [["Kontaktquote", rate(c.K + c.QK, c.calls)], ["QK-Quote", rate(c.QK, c.calls)], ["TF je QK", rate(c.TF, c.QK)], ["Termin je QK", rate(c.T, c.QK)], ["Show-Quote", rate(demosDone.length, decided)], ["Abschlussquote", rate(won, doneInR)], ["Anrufe/Std.", mins ? deNum(c.calls / (mins / 60), 1) : "–"]].map(r => `<div class="bar-row"><span>${r[0]}</span><span></span><b class="bar-value">${r[1]}</b></div>`).join("");
+  $("#rateNote").textContent = "Termine gebucht = Buchungsdatum. Demos, Show-Quote und Pauschalen = Demo-Datum. Abschlussprovision = Datum der ersten Zahlung des Kunden. Abschlussquote = bezahlte Kunden je stattgefundener Demo (nach Demo-Datum).";
+  // Monatswerte
+  const months = new Map(); const M = k => { if (!months.has(k)) months.set(k, { ev: [], mins: 0, demos: 0, fee: 0, comm: 0 }); return months.get(k); };
+  events.forEach(e => M(e.date.slice(0, 7)).ev.push(e)); ses.forEach(s => M(s.date.slice(0, 7)).mins += sessionMinutes(s));
+  demosDone.forEach(a => { const m = M(localDate(a.appointmentDate).slice(0, 7)); m.demos++; m.fee += num(a.feeAmount); });
+  aps.filter(a => a.dealStatus === "bezahlt" && inR(a.customerPaidAt)).forEach(a => M(a.customerPaidAt.slice(0, 7)).comm += commAmount(a));
+  $("#monthRows").innerHTML = [...months.keys()].sort().reverse().map(k => { const m = months.get(k), mc = counts(m.ev); return `<tr><td>${k.slice(5)}/${k.slice(0, 4)}</td><td class="right">${dur(m.mins)}</td><td class="right"><b>${mc.calls}</b></td><td class="right">${mc.QK}</td><td class="right">${mc.TF}</td><td class="right">${mc.T}</td><td class="right">${m.demos}</td><td class="right">${euro(m.fee)}</td><td class="right">${euro(m.comm)}</td><td class="right">${m.mins ? deNum(mc.calls / (m.mins / 60), 1) : "–"}</td></tr>`; }).join("") || `<tr><td colspan="10" class="empty">Keine Werte.</td></tr>`;
+  // Tageswerte
+  const days = new Map(); events.forEach(e => { if (!days.has(e.date)) days.set(e.date, { ev: [], mins: 0 }); days.get(e.date).ev.push(e); });
+  ses.forEach(s => { if (!days.has(s.date)) days.set(s.date, { ev: [], mins: 0 }); days.get(s.date).mins += sessionMinutes(s); });
+  $("#dailyRows").innerHTML = [...days.keys()].sort().reverse().slice(0, 400).map(d => { const x = days.get(d), dc = counts(x.ev); return `<tr><td>${fmtDate(d)}</td><td class="right">${dur(x.mins)}</td><td class="right">${dc.AV}</td><td class="right">${dc.K}</td><td class="right">${dc.QK}</td><td class="right"><b>${dc.calls}</b></td><td class="right">${dc.TF}</td><td class="right">${dc.T}</td><td class="right">${dc.NT}</td><td class="right">${dc.ABSAGE}</td><td class="right">${dc.EMAIL}</td><td class="right">${x.mins ? deNum(dc.calls / (x.mins / 60), 1) : "–"}</td></tr>`; }).join("") || `<tr><td colspan="12" class="empty">Keine Werte im gewählten Zeitraum.</td></tr>`;
+}
+
+// ---------- Rendering ----------
+function renderTracker() {
+  const s = S();
+  if (document.activeElement?.id !== "product") $("#product").value = s.product;
+  for (const [id, k] of [["goalCalls", "goalCalls"], ["goalQk", "goalQk"], ["goalTf", "goalTf"]]) if (document.activeElement?.id !== id) $("#" + id).value = s[k];
+  const c = counts(todayEvents());
+  const set = (id, v) => $("#" + id).textContent = v;
+  set("kpiCalls", c.calls); set("kpiAv", c.AV); set("kpiK", c.K); set("kpiQk", c.QK); set("kpiTf", c.TF); set("kpiT", c.T); set("kpiNt", c.NT); set("kpiAbsage", c.ABSAGE); set("kpiEmail", c.EMAIL);
+  set("goalCallsText", `Ziel ${s.goalCalls}`); set("goalQkText", `Ziel ${s.goalQk}`); set("goalTfText", `Ziel ${s.goalTf}`);
+  const ev = todayEvents().sort((a, b) => b.ts.localeCompare(a.ts))[0];
+  set("lastEvent", ev ? `Zuletzt: ${LABELS[ev.type]} um ${fmtTime(ev.ts)}` : "Noch keine Erfassung heute."); $("#undoBtn").disabled = !ev;
+  const a = activeSession();
+  const stale = a && a.date !== today();
+  $("#staleSession").hidden = !stale;
+  if (stale) $("#staleSession").innerHTML = `Arbeitszeit vom ${fmtDate(a.date)} läuft noch. <button class="mini" id="fixStale">Ende nachtragen</button>`;
+  $("#startBtn").textContent = a?.pausedAt ? "Weiter" : a ? "Läuft" : "Start"; $("#startBtn").disabled = (!!a && !a.pausedAt) || stale;
+  $("#pauseBtn").disabled = !a || !!a.pausedAt || stale; $("#endBtn").disabled = !a || stale;
+  const devN = a ? (db.devices.get(a.dev)?.name || "") : "";
+  set("timerStatus", !a ? "Noch nicht gestartet" : a.pausedAt ? `Pausiert seit ${fmtTime(a.pausedAt)}` : `Gestartet um ${fmtTime(a.startAt)}${a.dev && a.dev !== deviceId && devN ? " auf " + devN : ""}`);
+  const rows = [["Gesamt", c.calls, Math.max(s.goalCalls, c.calls, 1)], ["QK", c.QK, Math.max(s.goalQk, c.QK, 1)], ["Terminfragen", c.TF, Math.max(s.goalTf, c.TF, 1)], ["Termine", c.T, Math.max(c.T, 3)], ["Neuterminierungen", c.NT, Math.max(c.NT, 3)], ["Absagen", c.ABSAGE, Math.max(c.ABSAGE, 3)], ["E-Mails", c.EMAIL, Math.max(c.EMAIL, 3)]];
+  $("#todayBars").innerHTML = rows.map(r => `<div class="bar-row"><span>${r[0]}</span><span class="bar"><i style="width:${Math.min(100, r[1] / r[2] * 100)}%"></i></span><span class="bar-value">${r[1]}</span></div>`).join("");
+}
+function tick() {
+  if (!dek) return;
+  const done = live("sessions").filter(s => s.date === today() && s.endAt).reduce((t, s) => t + num(s.minutes), 0);
+  const a = activeSession(); const sec = Math.floor((done + (a && a.date === today() ? elapsedMs(a) / 60000 : 0)) * 60);
+  $("#clock").textContent = `${String(Math.floor(sec / 3600)).padStart(2, "0")}:${String(Math.floor(sec % 3600 / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+}
+function renderSyncBits() {
+  const pill = $("#syncPill"); if (!pill) return;
+  const n = unsavedCount();
+  const map = { ok: lastSaveOk ? `✓ Gespeichert ${fmtTime(lastSaveOk)}` : "✓ Synchronisiert", saving: "Speichert …", error: "⚠ Nicht gespeichert", offline: "⚠ Keine Verbindung", auth: "⚠ Google neu verbinden" };
+  pill.className = "pill " + syncState; pill.textContent = map[syncState] || syncState;
+  pill.title = syncMsg || "";
+  const b = $("#unsavedBanner");
+  const bad = ["error", "offline", "auth"].includes(syncState) && n > 0;
+  b.hidden = !bad;
+  if (bad) b.innerHTML = `${n} Änderung${n === 1 ? "" : "en"} noch NICHT in Google Drive gespeichert. ${esc(syncMsg)} ${syncState === "auth" ? '<button class="mini" id="reauthBtn">Jetzt neu verbinden</button>' : '<button class="mini" id="retryBtn">Erneut versuchen</button>'}`;
+  const info = $("#syncInfo");
+  if (info) {
+    info.className = "notice " + (bad ? "danger" : syncState === "ok" ? "good" : "");
+    info.innerHTML = `Status: <b>${esc(map[syncState])}</b>${syncMsg ? " – " + esc(syncMsg) : ""}<br>Letzte bestätigte Speicherung: ${lastSaveOk ? lastSaveOk.toLocaleString("de-DE") : "in dieser Sitzung noch keine"}<br>Letzter Abgleich mit anderen Geräten: ${lastPoll ? new Date(lastPoll).toLocaleTimeString("de-DE") : "beim Start"}${readErrors.length ? `<br><b>Nicht lesbare Dateien:</b> ${esc(readErrors.join(", "))} (werden nicht überschrieben)` : ""}`;
+  }
+}
+function renderData() {
+  const devs = [...db.devices.values()].sort((a, b) => (b.lastSeen || "").localeCompare(a.lastSeen || ""));
+  $("#deviceList").innerHTML = devs.map(d => `<div class="small-text">${esc(d.name || "Gerät")}${d.id === deviceId ? " <b>(dieses Gerät)</b>" : ""} · zuletzt ${fmtDateTime(d.lastSeen)}</div>`).join("") || "–";
+  const lb = ls.get(LSK.lastBackup), days = lb ? Math.floor((Date.now() - new Date(lb)) / 86400000) : null;
+  const bi = $("#backupInfo"); bi.className = "notice " + (days === null || days > 31 ? "" : "good");
+  bi.textContent = days === null ? "Auf diesem Gerät wurde noch keine Sicherung heruntergeladen." : `Letzte heruntergeladene Sicherung: ${new Date(lb).toLocaleString("de-DE")}${days > 31 ? " – bitte neue Sicherung erstellen." : ""}`;
+  const s = S(); if (document.activeElement?.id !== "feeSetting") $("#feeSetting").value = s.feeAmount; if (document.activeElement?.id !== "rateSetting") $("#rateSetting").value = s.commissionRate;
+  idbGet("dek:" + vault.id).then(r => { $("#rememberInfo").textContent = r ? "Dieses Gerät ist gemerkt: kein Passwort nötig. „Gerät vergessen“ entfernt den Schlüssel von diesem Gerät." : "Dieses Gerät ist nicht gemerkt: Passwort bei jedem Neuladen der Seite."; $("#forgetDevice").disabled = !r; });
+  $("#deviceLabel").textContent = `${ls.get(LSK.deviceName) || "Gerät"} · ${ls.get(LSK.email) || ""}`;
+}
+let renderQueued = false;
+function renderAll() {
+  if (renderQueued) return; renderQueued = true;
+  requestAnimationFrame(() => {
+    renderQueued = false; if (!dek) return;
+    renderTracker(); renderCheck(); renderCommission();
+    const v = $(".view.active")?.id;
+    if (v === "appointments") renderAppointments();
+    if (v === "archive") renderArchive();
+    if (v === "analysis") renderAnalysis();
+    if (v === "data") renderData();
+    renderSyncBits(); tick();
+  });
+}
+
+// ---------- Abfrage-Dialog ----------
+let askResolve = null;
+function ask(title, html, fields, okLabel = "Speichern") {
+  return new Promise(res => {
+    askResolve = res;
+    $("#askTitle").textContent = title; $("#askText").innerHTML = html || ""; $("#askOk").textContent = okLabel; $("#askError").hidden = true;
+    $("#askFields").innerHTML = fields.map((f, i) => `<div class="${fields.length === 1 ? "span2" : ""}"><label for="ask_${i}">${esc(f.label)}</label><input id="ask_${i}" name="${esc(f.name)}" type="${f.type || "text"}" ${f.type === "number" ? 'step="0.01" min="0"' : ""} value="${esc(f.value ?? "")}" ${f.required ? "required" : ""} autocomplete="off"></div>`).join("");
+    $("#askDialog").showModal();
+    setTimeout(() => $("#ask_0")?.focus(), 30);
+  });
+}
+
+// ---------- Export ----------
+function csvCell(v) { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; }
+function downloadText(content, name, type) { const blob = new Blob([content], { type }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
+const csv = (lines, name) => downloadText("﻿" + lines.map(r => r.map(csvCell).join(";")).join("\r\n"), name, "text/csv;charset=utf-8");
+const devNameOf = d => db.devices.get(d)?.name || (d ? "" : "Alter Tracker");
+function exportEvents() {
+  const rows = live("events").sort((a, b) => (a.ts || "").localeCompare(b.ts || ""));
+  csv([["ID", "Datum", "Uhrzeit", "Kürzel", "Ereignis", "Zählt als Anruf", "Produkt", "Termin-ID", "Termin-E-Mail", "Gerät", "Zuletzt geändert"], ...rows.map(e => [e.id, e.date, fmtTime(e.ts), e.type, LABELS[e.type] || e.type, ["AV", "K", "QK"].includes(e.type) ? "ja" : "nein", e.product, e.appointmentId || "", db.appointments.get(e.appointmentId)?.email || "", devNameOf(e.dev), e._updated])], `Anrufbuch_Eintraege_alle_${today()}.csv`);
+  toast(`${rows.length} Einträge exportiert`);
+}
+function exportSessions() {
+  const rows = live("sessions").sort((a, b) => (a.startAt || "").localeCompare(b.startAt || ""));
+  csv([["ID", "Datum", "Beginn", "Ende", "Pause_Minuten", "Arbeitszeit_Minuten", "Arbeitszeit_hh:mm", "Art", "Zuletzt geändert"], ...rows.map(s => [s.id, s.date, fmtTime(s.startAt), s.endAt ? fmtTime(s.endAt) : "läuft", Math.round(num(s.pauseMs) / 60000), Math.round(sessionMinutes(s)), dur(sessionMinutes(s)), s.manual ? "manuell" : "Timer", s._updated])], `Anrufbuch_Arbeitszeiten_alle_${today()}.csv`);
+  toast(`${rows.length} Arbeitszeiten exportiert`);
+}
+function exportAppointments() {
+  const rows = live("appointments").sort((a, b) => (a.appointmentDate || "").localeCompare(b.appointmentDate || ""));
+  csv([["ID", "Gebucht am", "Demo am", "E-Mail", "Firma", "CRM-Link", "Produkt", "Quelle", "Demo-Status", "Abschluss-Status", "Nächste Prüfung", "Vertrag am", "Vertragswert", "Erste Zahlung des Kunden am", "Auftragswert 1. Jahr", "Pauschale", "Status Pauschale", "Rechnung Pauschale", "Pauschale abgerechnet", "Pauschale erhalten", "Provisionssatz", "Provision", "Status Provision", "Rechnung Provision", "Provision abgerechnet", "Provision erhalten", "Notiz", "Zuletzt geändert"],
+    ...rows.map(a => [a.id, localDate(a.createdAt), fmtDateTime(a.appointmentDate), a.email, a.company, a.crmLink, a.product, a.source, DEMO[a.demoStatus || "offen"], DEAL[a.dealStatus || "offen"], a.nextCheck || "", a.contractDate || "", a.contractValue == null ? "" : deNum(a.contractValue), a.customerPaidAt || "", a.paidSum == null ? "" : deNum(a.paidSum), a.demoStatus === "stattgefunden" ? deNum(a.feeAmount) : "", a.demoStatus === "stattgefunden" ? PAY[a.feeStatus || "offen"] : "", a.feeInvoiceNo || "", a.feeInvoicedAt || "", a.feePaidAt || "", deNum(a.commRate ?? S().commissionRate, 1), a.dealStatus === "bezahlt" ? deNum(commAmount(a)) : "", a.dealStatus === "bezahlt" ? PAY[a.commStatus || "offen"] : "", a.commInvoiceNo || "", a.commInvoicedAt || "", a.commPaidAt || "", a.notes, a._updated])], `Anrufbuch_Termine_Provisionen_${today()}.csv`);
+  toast(`${rows.length} Termine exportiert`);
+}
+function exportSelected() {
+  const items = provItems().filter(i => selected.due.has(i.key)); if (!items.length) { toast("Bitte Einträge auswählen", true); return; }
+  const total = items.reduce((t, i) => t + i.amount, 0);
+  csv([["Art", "Fällig seit", "Demo am", "E-Mail", "Firma", "Produkt", "Bemessungsgrundlage", "Betrag"], ...items.map(i => [i.kind === "fee" ? "Terminpauschale (Demo stattgefunden)" : `Provision ${deNum(i.a.commRate, 1)} %`, i.date, fmtDateTime(i.a.appointmentDate), i.a.email, i.a.company, i.a.product, i.kind === "comm" ? deNum(i.a.paidSum) : "", deNum(i.amount)]), [], ["Summe", "", "", "", "", "", "", deNum(total)]], `Anrufbuch_Abrechnung_${today()}.csv`);
+}
+
+// ---------- Sicherung ----------
+async function downloadBackup() {
+  try {
+    const list = await listFiles(); const files = [];
+    for (const f of list) { if (f.name === "vault.json" || !FILE_RE.test(f.name)) continue; files.push({ name: f.name, text: await downloadFile(f.id) }); }
+    for (const name of dirty) { const ops = logs.get(name); files.push({ name: name.replace(".json", "-ungespeichert.json"), text: await seal(dek, { format: "vnr-log", v: 1, dev: deviceId, ops }) }); }
+    downloadText(JSON.stringify({ format: "vnr-tracker-backup", v: 1, createdAt: nowIso(), vault, files }), `Anrufbuch_Sicherung_${today()}.anrufbuch`, "application/json");
+    ls.set(LSK.lastBackup, nowIso()); renderData(); toast("Sicherung heruntergeladen");
+  } catch (e) { toast("Sicherung fehlgeschlagen: " + e.message, true); }
+}
+function writeImport(ops, label) {
+  if (!ops.length) { toast("Keine neuen Daten gefunden"); return; }
+  const name = `imp_${deviceId}_${new Date().toISOString().replace(/[^0-9]/g, "").slice(0, 14)}.json`;
+  logs.set(name, ops); dirty.add(name); rebuild(); persistPending(); scheduleSave(100); renderAll();
+  toast(`${label}: ${ops.length} Änderungen übernommen`);
+}
+async function importNewBackup(file) {
+  try {
+    const w = JSON.parse(await file.text()); if (w.format !== "vnr-tracker-backup") throw new Error("Keine Sicherung dieses Anrufbuchs");
+    let key = dek;
+    if (w.vault.id !== vault.id) {
+      const r = await ask("Passwort der Sicherung", "Diese Sicherung stammt aus einem anderen Anrufbuch. Bitte dessen Passwort eingeben.", [{ name: "pw", label: "Passwort", type: "password", required: true }], "Entsperren");
+      if (!r) return; const raw = await unwrapRaw(w.vault, r.pw).catch(() => { throw new Error("Falsches Passwort"); }); key = await importDek(raw); raw.fill(0);
+    }
+    const have = new Set(allOps().map(o => o.i)); const ops = [];
+    for (const f of w.files) { const d = await unseal(key, f.text); for (const o of d.ops || []) if (!have.has(o.i)) { have.add(o.i); ops.push(o); } }
+    if (!ops.length) { toast("Die Sicherung enthält nichts Neues – alles bereits vorhanden"); return; }
+    if (!confirm(`${ops.length} fehlende Änderungen aus der Sicherung übernehmen? Vorhandene Daten bleiben erhalten.`)) return;
+    writeImport(ops, "Sicherung");
+  } catch (e) { toast("Einspielen fehlgeschlagen: " + e.message, true); }
+}
+
+// ---------- Übernahme alter Tracker ----------
+let pendingLegacy = null;
+const LEGACY_DEMO = { "Gebucht": ["offen", "offen"], "Bestätigt": ["offen", "offen"], "Neu terminiert": ["verschoben", "offen"], "Stattgefunden": ["stattgefunden", "offen"], "No-Show": ["noshow", "offen"], "Abgesagt": ["abgesagt", "offen"], "Angebot": ["stattgefunden", "angebot"], "Vertrag": ["stattgefunden", "vertrag"] };
+async function decryptLegacy(wrapper, pw) {
+  if (wrapper.format !== "vnr-telefonie-backup") throw new Error("Keine Sicherung des alten Trackers");
+  const base = await crypto.subtle.importKey("raw", enc.encode(pw), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({ name: "PBKDF2", salt: unb64(wrapper.salt), iterations: 250000, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  return JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(wrapper.iv) }, key, unb64(wrapper.data))));
+}
+function legacyOps(st) {
+  const ops = []; const L = (c, r, t, p) => ops.push({ i: `legacy:${c}:${r}:${t}`, t, d: "legacy", c, r, p });
+  const fallback = st.updatedAt || nowIso();
+  for (const e of st.events || []) if (e.id && e.type) L("events", e.id, e.ts || fallback, { type: e.type, date: e.date || localDate(e.ts), ts: e.ts || fallback, product: e.product || "", ...(e.appointmentId ? { appointmentId: e.appointmentId } : {}), dev: "" });
+  for (const s of st.sessions || []) if (s.id) L("sessions", s.id, s.endAt || s.startAt || fallback, { date: s.date, startAt: s.startAt, endAt: s.endAt || s.startAt, pauseMs: num(s.pauseMs), pausedAt: null, minutes: num(s.minutes), manual: !!s.manual });
+  for (const a of st.appointments || []) {
+    if (!a.id) continue; const [demo, deal] = LEGACY_DEMO[a.status] || ["offen", "offen"];
+    L("appointments", a.id, a.updatedAt || a.createdAt || fallback, { createdAt: a.createdAt || fallback, crmLink: a.crmLink || "", email: "", company: "", product: a.product || "", appointmentDate: a.appointmentDate || fallback, source: a.source || "", notes: a.notes || "", demoStatus: demo, dealStatus: deal, nextCheck: a.nextContact || null, contractValue: a.contractValue ? num(a.contractValue) : null, paidSum: null, customerPaidAt: null, contractDate: null, feeAmount: 200, feeStatus: "offen", commRate: num(st.settings?.commissionRate) || 5, commStatus: "offen", legacyStatus: a.status || "" });
+  }
+  if (st.settings) L("settings", "main", fallback, { product: st.settings.product || DEFAULTS.product, goalCalls: num(st.settings.goals?.calls) || DEFAULTS.goalCalls, goalQk: num(st.settings.goals?.qk) || DEFAULTS.goalQk, goalTf: num(st.settings.goals?.tf) || DEFAULTS.goalTf });
+  return ops;
+}
+async function previewLegacy(fileList) {
+  const box = $("#importPreview"); box.innerHTML = "";
+  const files = [...fileList]; if (!files.length) return;
+  let pw = null; const results = [];
+  for (const f of files) {
+    let w; try { w = JSON.parse(await f.text()); } catch { results.push({ name: f.name, err: "keine gültige Sicherungsdatei" }); continue; }
+    let st = null;
+    for (let attempt = 0; attempt < 3 && !st; attempt++) {
+      if (!pw || attempt > 0) { const r = await ask("Passwort der alten Sicherung", `Datei: ${esc(f.name)}`, [{ name: "pw", label: "Passwort", type: "password", required: true }], "Entsperren"); if (!r) break; pw = r.pw; }
+      try { st = await decryptLegacy(w, pw); } catch { if (attempt === 2) break; }
+    }
+    if (!st) { results.push({ name: f.name, err: "nicht entschlüsselt" }); continue; }
+    results.push({ name: f.name, st, ops: legacyOps(st) });
+  }
+  const have = new Set(allOps().map(o => o.i)); const merged = new Map();
+  for (const r of results) for (const o of r.ops || []) if (!have.has(o.i) && !merged.has(o.i)) merged.set(o.i, o);
+  const ops = [...merged.values()];
+  const cnt = c => ops.filter(o => o.c === c).length;
+  const recIds = c => new Set(ops.filter(o => o.c === c).map(o => o.r));
+  const totalIn = (c, k) => results.reduce((t, r) => t + (r.st?.[k]?.length || 0), 0);
+  const apVersions = new Map(); ops.filter(o => o.c === "appointments").forEach(o => apVersions.set(o.r, (apVersions.get(o.r) || 0) + 1));
+  const conflicts = [...apVersions.values()].filter(n => n > 1).length;
+  const actives = results.filter(r => r.st?.activeSession);
+  pendingLegacy = ops;
+  box.innerHTML = `<div class="notice info" style="margin-top:12px"><b>Vorschau</b><br>${results.map(r => `${esc(r.name)}: ${r.err ? `<b>Fehler – ${esc(r.err)}</b>` : `${r.st.events?.length || 0} Einträge, ${r.st.sessions?.length || 0} Arbeitszeiten, ${r.st.appointments?.length || 0} Termine, Stand ${fmtDateTime(r.st.updatedAt)}`}`).join("<br>")}
+    <br><br>Nach Abgleich der IDs neu zu übernehmen: <b>${recIds("events").size}</b> Einträge (von ${totalIn("events", "events")} in den Dateien), <b>${recIds("sessions").size}</b> Arbeitszeiten (von ${totalIn("sessions", "sessions")}), <b>${recIds("appointments").size}</b> Termine (von ${totalIn("appointments", "appointments")}).
+    ${conflicts ? `<br>${conflicts} Termin(e) unterscheiden sich zwischen den Dateien: Der neuere Stand gilt, der ältere bleibt im Änderungsverlauf sichtbar.` : ""}
+    ${actives.length ? `<br><b>Hinweis:</b> In ${actives.length} Datei(en) lief noch eine Arbeitszeit. Diese wird nicht übernommen – bitte bei Bedarf manuell ergänzen.` : ""}
+    <br>Alte Termine erscheinen danach einmal in „Zu prüfen“ und ihre Pauschalen als „nicht abgerechnet“. Bereits abgerechnete kannst du in „Provisionen“ gesammelt markieren. E-Mail-Adressen fehlen im alten Tracker und können im Termin ergänzt werden.
+    <div class="toolbar" style="margin-top:10px">${ops.length ? `<button class="btn primary" id="legacyApply">${ops.length} Datensätze übernehmen</button>` : "<b>Nichts Neues zu übernehmen.</b>"}<button class="btn" id="legacyCancel">Abbrechen</button></div></div>`;
+}
+
+// ---------- Wiederherstellung ----------
+let pendingRestore = null;
+function previewRestore() {
+  const v = $("#restoreAt").value; const box = $("#restoreResult");
+  if (!v) { box.innerHTML = `<div class="notice danger">Bitte Datum und Uhrzeit wählen.</div>`; return; }
+  const at = new Date(v).toISOString(); const past = buildDb(at); const ops = [];
+  let chg = 0, add = 0, rem = 0;
+  for (const c of ["events", "sessions", "appointments", "settings"]) {
+    const keys = new Set([...db[c].keys(), ...past[c].keys()]);
+    for (const k of keys) {
+      const cur = db[c].get(k), old = past[c].get(k);
+      const curLive = cur && !cur._del, oldLive = old && !old._del;
+      if (curLive && !oldLive) { ops.push({ c, r: k, p: { _del: true } }); rem++; continue; }
+      if (!oldLive) continue;
+      const p = {}; const fields = new Set([...Object.keys(cur || {}), ...Object.keys(old)]);
+      for (const f of fields) { if (["id", "_created", "_updated", "_dev"].includes(f)) continue; const ov = f === "_del" ? false : (old[f] ?? null); if (JSON.stringify(cur?.[f] ?? (f === "_del" ? false : null)) !== JSON.stringify(ov)) p[f] = ov; }
+      if (Object.keys(p).length) { ops.push({ c, r: k, p }); curLive ? chg++ : add++; }
+    }
+  }
+  pendingRestore = ops;
+  box.innerHTML = ops.length ? `<div class="notice info">Stand vom ${fmtDateTime(at)}: ${rem} Datensätze würden entfernt (später angelegt), ${add} wiederhergestellt, ${chg} auf den alten Wert zurückgesetzt.<br>Vorher wird automatisch eine Sicherung heruntergeladen. Die Wiederherstellung ist selbst wieder umkehrbar.<div class="toolbar" style="margin-top:10px"><button class="btn primary" id="restoreApply">Wiederherstellen</button></div></div>` : `<div class="notice good">Der aktuelle Stand entspricht bereits diesem Zeitpunkt.</div>`;
+}
+
+// ---------- Passwort / Gerät ----------
+async function changePassword() {
+  const r = await ask("Passwort ändern", "Das neue Passwort gilt danach auf allen Geräten. Gemerkte Geräte bleiben entsperrt.", [{ name: "old", label: "Bisheriges Passwort", type: "password", required: true }, { name: "n1", label: "Neues Passwort (mind. 12 Zeichen)", type: "password", required: true }, { name: "n2", label: "Neues Passwort wiederholen", type: "password", required: true }], "Ändern");
+  if (!r) return;
+  if (r.n1.length < 12) return toast("Mindestens 12 Zeichen", true);
+  if (r.n1 !== r.n2) return toast("Passwörter stimmen nicht überein", true);
+  try {
+    const raw = await unwrapRaw(vault, r.old).catch(() => { throw new Error("Bisheriges Passwort falsch"); });
+    const nv = { ...vault, ...(await wrapRaw(raw, r.n1)), changedAt: nowIso() }; raw.fill(0);
+    await createFile(`vault-alt-${new Date().toISOString().replace(/[^0-9]/g, "").slice(0, 14)}.json`, JSON.stringify(vault)); // altes Schlüsselpaket aufbewahren
+    await updateFile(vaultMeta.id, JSON.stringify(nv)); vault = nv; toast("Passwort geändert");
+  } catch (e) { toast(e.message, true); }
+}
+async function forgetDevice() { if (!confirm("Gespeicherten Schlüssel von diesem Gerät entfernen? Danach ist beim nächsten Öffnen das Passwort nötig.")) return; await idbDel("dek:" + vault.id); renderData(); toast("Gerät vergessen"); }
+function lockApp() {
+  if (unsavedCount() && !confirm("Es gibt noch nicht gespeicherte Änderungen. Trotzdem sperren?")) return;
+  dek = null; token = null; location.reload();
+}
+
+// ---------- Ereignisse ----------
+function dialogOpen() { return $$("dialog").some(d => d.open); }
+function bindApp() {
+  $$("nav button").forEach(b => b.addEventListener("click", () => { $$("nav button").forEach(x => x.classList.toggle("active", x === b)); $$(".view").forEach(v => v.classList.toggle("active", v.id === b.dataset.view)); renderAll(); window.scrollTo(0, 0); }));
+  $("#product").addEventListener("change", e => put("settings", "main", { product: e.target.value }));
+  [["goalCalls", "goalCalls"], ["goalQk", "goalQk"], ["goalTf", "goalTf"]].forEach(([id, k]) => $("#" + id).addEventListener("change", e => put("settings", "main", { [k]: Math.max(0, num(e.target.value)) })));
+  $("#feeSetting").addEventListener("change", e => put("settings", "main", { feeAmount: Math.max(0, num(e.target.value)) }));
+  $("#rateSetting").addEventListener("change", e => put("settings", "main", { commissionRate: Math.max(0, num(e.target.value)) }));
+  $("#startBtn").addEventListener("click", startTimer); $("#pauseBtn").addEventListener("click", pauseTimer); $("#endBtn").addEventListener("click", () => endTimer());
+  $("#undoBtn").addEventListener("click", undoLast);
+  $$("[data-event]").forEach(b => b.addEventListener("click", () => recordEvent(b.dataset.event)));
+  $("#appointmentBtn").addEventListener("click", () => openAppointment()); $("#newAppointment").addEventListener("click", () => openAppointment());
+  $("#apForm").addEventListener("submit", saveAppointment); $("#apDelete").addEventListener("click", deleteAppointment);
+  ["#fCrm", "#fEmail", "#fCompany"].forEach(s => $(s).addEventListener("paste", smartPaste));
+  ["#fPaidSum", "#fRate"].forEach(s => $(s).addEventListener("input", updateCommCalc));
+  $$("[data-close]").forEach(b => b.addEventListener("click", () => b.closest("dialog").close()));
+  $("#askForm").addEventListener("submit", e => { e.preventDefault(); const o = {}; $$("#askFields input").forEach(i => o[i.name] = i.value); const r = askResolve; askResolve = null; $("#askDialog").close(); r && r(o); });
+  $("#askDialog").addEventListener("close", () => { if (askResolve) { const r = askResolve; askResolve = null; r(null); } });
+  document.addEventListener("click", e => {
+    const t = e.target.closest("[data-act]"); if (t) { checkAction(t.dataset.act, t.dataset.id); return; }
+    const de = e.target.closest("[data-del-event]"); if (de) { if (confirm("Diesen Eintrag löschen?")) { put("events", de.dataset.delEvent, { _del: true }); toast("Eintrag gelöscht"); } return; }
+    const ds = e.target.closest("[data-del-session]"); if (ds) { if (confirm("Diese Arbeitszeit löschen?")) { put("sessions", ds.dataset.delSession, { _del: true }); toast("Arbeitszeit gelöscht"); } return; }
+    const rg = e.target.closest("[data-range]"); if (rg) { setRange(rg.parentElement.dataset.rangeFor, rg.dataset.range); renderAll(); return; }
+    const id = e.target.id;
+    if (id === "apMoreBtn") { apLimit += 200; renderAppointments(); }
+    if (id === "arMoreBtn") { arLimit += 500; renderArchive(); }
+    if (id === "fixStale") fixStaleSession();
+    if (id === "retryBtn") { retryDelay = 0; flush(); }
+    if (id === "reauthBtn" || (id === "syncPill" && syncState === "auth")) requestToken("").then(() => { setSync("saving"); flush(); poll(); }).catch(err => toast(err.message, true));
+    if (id === "syncPill" && syncState !== "auth") { $$("nav button").find(b => b.dataset.view === "data").click(); }
+    if (id === "legacyApply" && pendingLegacy) { writeImport(pendingLegacy, "Alte Daten"); pendingLegacy = null; $("#importPreview").innerHTML = `<div class="notice good">Übernommen. Bitte stichprobenartig in „Alle Einträge“ und „Termine“ prüfen.</div>`; }
+    if (id === "legacyCancel") { pendingLegacy = null; $("#importPreview").innerHTML = ""; }
+    if (id === "restoreApply" && pendingRestore) { const ops = pendingRestore; pendingRestore = null; downloadBackup().finally(() => { addOps(ops); $("#restoreResult").innerHTML = `<div class="notice good">Wiederhergestellt (${ops.length} Änderungen).</div>`; }); }
+  });
+  document.addEventListener("change", e => {
+    const s = e.target.closest("[data-sel]"); if (s) { selected[s.dataset.sel][s.checked ? "add" : "delete"](s.value); renderCommission(); return; }
+    const sa = e.target.closest("[data-selall]"); if (sa) { const k = sa.dataset.selall; $$(`[data-sel="${k}"]`).forEach(c => selected[k][sa.checked ? "add" : "delete"](c.value)); renderCommission(); }
+  });
+  ["#apSearch", "#apDemo", "#apDeal", "#apProduct"].forEach(s => $(s).addEventListener("input", () => { apLimit = 200; renderAppointments(); }));
+  ["#arFrom", "#arTo", "#arProduct", "#arType"].forEach(s => $(s).addEventListener("input", () => { arLimit = 500; renderArchive(); }));
+  ["#fromDate", "#toDate"].forEach(s => $(s).addEventListener("input", renderAnalysis));
+  $("#markInvoiced").addEventListener("click", markInvoiced); $("#markPaid").addEventListener("click", markPaid); $("#exportSelected").addEventListener("click", exportSelected);
+  $("#csvEvents").addEventListener("click", exportEvents); $("#csvSessions").addEventListener("click", exportSessions); $("#csvAppointments").addEventListener("click", exportAppointments);
+  $("#downloadBackup").addEventListener("click", downloadBackup);
+  $("#importNewBackup").addEventListener("click", () => $("#newBackupFile").click());
+  $("#newBackupFile").addEventListener("change", e => { if (e.target.files[0]) importNewBackup(e.target.files[0]); e.target.value = ""; });
+  $("#importOld").addEventListener("click", () => $("#oldBackupFiles").click());
+  $("#oldBackupFiles").addEventListener("change", e => { previewLegacy(e.target.files); e.target.value = ""; });
+  $("#restorePreview").addEventListener("click", previewRestore);
+  $("#refreshBtn").addEventListener("click", () => { poll().then(() => toast("Aktualisiert")); });
+  $("#changePw").addEventListener("click", changePassword); $("#forgetDevice").addEventListener("click", forgetDevice); $("#lockBtn").addEventListener("click", lockApp);
+  $("#addManualTime").addEventListener("click", () => {
+    const d = $("#manualDate").value, s = $("#manualStart").value, en = $("#manualEnd").value, b = num($("#manualBreak").value);
+    if (!d || !s || !en) return toast("Bitte Datum, Anfang und Ende eintragen", true);
+    const start = new Date(`${d}T${s}:00`), end = new Date(`${d}T${en}:00`); const minutes = (end - start) / 60000 - b;
+    if (minutes <= 0) return toast("Die Arbeitszeit muss größer als null sein", true);
+    put("sessions", uid(), { date: d, startAt: start.toISOString(), endAt: end.toISOString(), pauseMs: b * 60000, pausedAt: null, minutes, manual: true, dev: deviceId });
+    toast("Arbeitszeit hinzugefügt");
+  });
+  document.addEventListener("keydown", e => {
+    if (!dek || e.ctrlKey || e.metaKey || e.altKey || e.repeat || dialogOpen()) return;
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName) || !$("#tracker").classList.contains("active")) return;
+    const map = { a: "AV", k: "K", q: "QK", f: "TF", n: "NT", x: "ABSAGE", e: "EMAIL" }; const key = e.key.toLowerCase();
+    if (map[key]) { e.preventDefault(); recordEvent(map[key]); } else if (key === "t") { e.preventDefault(); openAppointment(); }
+  });
+  ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, maybeRefreshToken, true));
+  window.addEventListener("online", () => { if (dirty.size) { retryDelay = 0; flush(); } });
+  window.addEventListener("offline", () => setSync("offline", "Keine Internetverbindung"));
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - lastPoll > 15000) poll(); });
+  window.addEventListener("beforeunload", e => { if (dek && unsavedCount()) { e.preventDefault(); e.returnValue = ""; } });
+  setInterval(tick, 1000);
+  setInterval(() => { if (dek) renderAll(); }, 60000);
+}
+
+// ---------- Start ----------
+function boot() {
+  $("#googleBtn").addEventListener("click", onGoogleClick);
+  $("#vaultForm").addEventListener("submit", onVaultSubmit);
+  $("#clientIdWrap").hidden = !!clientId() || !!TEST;
+  bindApp();
+  loadGis().then(() => { $("#googleBtn").disabled = false; $("#googleBtn").textContent = "Mit Google anmelden"; })
+    .catch(e => { gateMsg(e.message); $("#googleBtn").textContent = "Google nicht erreichbar"; });
+}
+function start() {
+  if (navigator.locks?.request) {
+    navigator.locks.request("vnr-tracker-tab", { ifAvailable: true }, lock => {
+      if (!lock) { $("#gateOtherTab").hidden = false; $("#gateGoogle").hidden = true; return; }
+      boot(); return new Promise(() => {}); // Sperre halten, solange der Tab offen ist
+    });
+  } else boot();
+}
+start();
+})();
