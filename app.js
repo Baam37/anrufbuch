@@ -411,7 +411,7 @@ function counts(events) { const o = {}; Object.keys(LABELS).forEach(k => o[k] = 
 const todayEvents = () => live("events").filter(e => e.date === today());
 function recordEvent(type, extra = {}) {
   const id = uid();
-  put("events", id, { type, date: today(), ts: nowIso(), product: S().product, dev: deviceId, ...extra });
+  put("events", id, { type, date: today(), ts: nowIso(), dev: deviceId, ...extra });
   toast(`${LABELS[type]} erfasst`);
 }
 function undoLast() {
@@ -469,7 +469,7 @@ let formsReady = false;
 function initForms() {
   if (formsReady) return; formsReady = true;
   const P = PRODUCTS.map(p => [p, p]);
-  fillSelect($("#product"), P); fillSelect($("#fProduct"), P); fillSelect($("#apProduct"), P, "Alle"); fillSelect($("#arProduct"), P, "Alle");
+  fillSelect($("#fProduct"), P); fillSelect($("#apProduct"), P, "Alle"); fillSelect($("#arProduct"), P, "Alle");
   fillSelect($("#fSource"), SOURCES.map(s => [s, s]));
   fillSelect($("#fDemo"), Object.entries(DEMO)); fillSelect($("#apDemo"), Object.entries(DEMO), "Alle");
   fillSelect($("#fDeal"), Object.entries(DEAL)); fillSelect($("#apDeal"), Object.entries(DEAL), "Alle");
@@ -538,7 +538,8 @@ function saveAppointment(e) {
     const nid = uid();
     addOps([
       { c: "appointments", r: nid, p: { ...p, createdAt: nowIso() } },
-      { c: "events", r: uid(), p: { type: "T", date: today(), ts: nowIso(), product: p.product, appointmentId: nid, dev: deviceId } }
+      { c: "events", r: uid(), p: { type: "T", date: today(), ts: nowIso(), product: p.product, appointmentId: nid, dev: deviceId } },
+      ...(p.product !== S().product ? [{ c: "settings", r: "main", p: { product: p.product } }] : [])
     ]);
     toast("Termin gespeichert");
   }
@@ -746,7 +747,6 @@ function renderAnalysis() {
 // ---------- Rendering ----------
 function renderTracker() {
   const s = S();
-  if (document.activeElement?.id !== "product") $("#product").value = s.product;
   for (const [id, k] of [["goalCalls", "goalCalls"], ["goalQk", "goalQk"], ["goalTf", "goalTf"]]) if (document.activeElement?.id !== id) $("#" + id).value = s[k];
   const c = counts(todayEvents());
   const set = (id, v) => $("#" + id).textContent = v;
@@ -982,7 +982,6 @@ function lockApp() {
 function dialogOpen() { return $$("dialog").some(d => d.open); }
 function bindApp() {
   $$("nav button").forEach(b => b.addEventListener("click", () => { $$("nav button").forEach(x => x.classList.toggle("active", x === b)); $$(".view").forEach(v => v.classList.toggle("active", v.id === b.dataset.view)); renderAll(); window.scrollTo(0, 0); }));
-  $("#product").addEventListener("change", e => put("settings", "main", { product: e.target.value }));
   [["goalCalls", "goalCalls"], ["goalQk", "goalQk"], ["goalTf", "goalTf"]].forEach(([id, k]) => $("#" + id).addEventListener("change", e => put("settings", "main", { [k]: Math.max(0, num(e.target.value)) })));
   $("#feeSetting").addEventListener("change", e => put("settings", "main", { feeAmount: Math.max(0, num(e.target.value)) }));
   $("#rateSetting").addEventListener("change", e => put("settings", "main", { commissionRate: Math.max(0, num(e.target.value)) }));
