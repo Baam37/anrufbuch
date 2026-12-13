@@ -48,7 +48,7 @@ const TYPES = {
 };
 const GOALS = { a: [["calls", "goalCalls", "Ziel Gesamt"], ["QK", "goalQk", "Ziel QK"], ["TF", "goalTf", "Ziel TF"]], b: [["calls", "goalCalls", "Ziel Gesamt"], ["Q", "goalQ", "Ziel Q"]] };
 const ACTIVITIES = ["Telefonie", "SAP-Dokumentation", "Recherche", "E-Mails", "Jour fixe", "Onboarding", "Wochenbericht", "Einrichtung", "Technik", "Sonstiges"];
-const DEFAULTS_B = { name: "Auftraggeber 2", goalCalls: 80, goalQ: 3, hourlyRate: 40, bonus: 100, vat: 19, sites: [], trades: [], sources: ["Bestandskunde", "Neukunde", "Offenes Angebot"] };
+const DEFAULTS_B = { name: "Lebenshilfe", goalCalls: 80, goalQ: 3, hourlyRate: 40, bonus: 100, vat: 19, sites: [], trades: [], sources: ["Bestandskunde", "Neukunde", "Offenes Angebot"] };
 const BILL = { offen: "Nicht abgerechnet", abgerechnet: "Abgerechnet, Zahlung offen", bezahlt: "Bezahlt" };
 const FIELD_LABELS = { nr: "Nr.", site: "Betriebsstätte", trade: "Gewerk", sap: "SAP-Vorgang", bonus: "Prämie", crmLink: "CRM-Link", email: "E-Mail", company: "Firma", product: "Produkt", appointmentDate: "Demo am", source: "Quelle", notes: "Notiz", demoStatus: "Demo-Status", dealStatus: "Abschluss", nextCheck: "Nächste Prüfung", contractDate: "Vertrag am", contractValue: "Vertragswert", customerPaidAt: "Erste Zahlung des Kunden am", paidSum: "Auftragswert 1. Jahr", feeAmount: "Pauschale", feeStatus: "Status Pauschale", feeInvoiceNo: "Rechnung Pauschale", feeInvoicedAt: "Pauschale abgerechnet am", feePaidAt: "Pauschale erhalten am", commRate: "Provisionssatz", commStatus: "Status Provision", commInvoiceNo: "Rechnung Provision", commInvoicedAt: "Provision abgerechnet am", commPaidAt: "Provision erhalten am", _del: "Gelöscht", createdAt: "Erstellt", legacyStatus: "Alter Status" };
 
@@ -272,7 +272,7 @@ function addOps(list) {
 }
 const put = (c, r, p, k) => addOps([{ c, r, p, k }]);
 const live = (c, k = client) => [...dbs[k][c].values()].filter(r => !r._del);
-const SA = () => Object.assign({}, DEFAULTS, dbs.a.settings.get("main") || {}, { name: dbs.a.settings.get("main")?.name || "Auftraggeber 1" });
+const SA = () => Object.assign({}, DEFAULTS, dbs.a.settings.get("main") || {}, { name: dbs.a.settings.get("main")?.name || "VNR" });
 const SB = () => Object.assign({}, DEFAULTS_B, dbs.b.settings.get("main") || {});
 const S = () => client === "b" ? SB() : SA();
 const clientName = k => (k === "b" ? SB() : SA()).name;
@@ -594,6 +594,10 @@ function buildTracker() {
   const btn = x => `<button type="button" class="action${x.main ? "" : " secondary"}" ${x.t === "T" ? 'data-appt="1"' : `data-event="${x.t}"`}>${esc(x.btn || x.label)}<span class="shortcut">${x.key.toUpperCase()}</span></button>`;
   $("#actMain").innerHTML = T.filter(x => x.main).map(btn).join("");
   $("#actExtra").innerHTML = T.filter(x => !x.main).map(btn).join("");
+  $("#actMain").style.setProperty("--cols", T.filter(x => x.main).length);
+  $("#kpiMain").style.setProperty("--cols", T.filter(x => x.main).length + 1);
+  $("#kpiExtra").style.setProperty("--cols", client === "b" ? 3 : T.filter(x => !x.main).length);
+  $("#actExtra").style.setProperty("--cols", client === "b" ? 3 : T.filter(x => !x.main).length);
   $("#countRuleText").textContent = `${countRule()}. ${T.filter(x => !x.main).map(x => x.label).join(", ")} werden getrennt erfasst.`;
   $("#keyHelpText").textContent = `Solange kein Eingabefeld und kein Fenster aktiv ist: ${T.map(x => x.key.toUpperCase()).join(", ")}. Gedrückt gehaltene Tasten zählen nur einmal.`;
 }
