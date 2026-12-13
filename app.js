@@ -12,16 +12,45 @@ const TEST = window.VNR_TEST || null;               // nur für automatische Tes
 const DRIVE = (TEST && TEST.driveBase) || "https://www.googleapis.com";
 const SCOPE = "https://www.googleapis.com/auth/drive.appdata";
 const ITER = 600000;
-const LSK = { device: "vnr2.deviceId", deviceName: "vnr2.deviceName", clientId: "vnr2.clientId", email: "vnr2.email", pending: "vnr2.pending.", lastBackup: "vnr2.lastBackup" };
+const LSK = { device: "vnr2.deviceId", deviceName: "vnr2.deviceName", clientId: "vnr2.clientId", email: "vnr2.email", pending: "vnr2.pending.", lastBackup: "vnr2.lastBackup", client: "vnr2.client", activity: "vnr2.activity" };
 const PRODUCTS = ["TeachToProtect", "ManageForWork Arbeitssicherheit", "Datenschutzmanagement", "Informationssicherheit", "CyberXperts", "LMS / Schulungen", "ELEX", "Sonstiges"];
 const SOURCES = ["Webinar", "Download", "Bestandskontakt", "Empfehlung", "Kaltkontakt", "Sonstiges"];
-const LABELS = { AV: "Anrufversuch", K: "Kontakt", QK: "Qualifizierter Kontakt", TF: "Terminfrage", T: "Termin", NT: "Neuterminierung", ABSAGE: "Absage", EMAIL: "E-Mail" };
 const DEMO = { offen: "Offen", verschoben: "Verschoben", stattgefunden: "Stattgefunden", noshow: "No-Show", abgesagt: "Abgesagt" };
 const DEAL = { offen: "Offen", angebot: "Angebot", vertrag: "Vertrag unterschrieben", bezahlt: "Kunde hat bezahlt", verloren: "Verloren" };
 const PAY = { offen: "Nicht abgerechnet", abgerechnet: "Abgerechnet", bezahlt: "Bezahlt erhalten" };
 const LADDER = [14, 30, 60, 90, 180, 270, 365];
 const DEFAULTS = { product: "TeachToProtect", goalCalls: 65, goalQk: 15, goalTf: 10, feeAmount: 200, commissionRate: 5 };
-const FIELD_LABELS = { crmLink: "CRM-Link", email: "E-Mail", company: "Firma", product: "Produkt", appointmentDate: "Demo am", source: "Quelle", notes: "Notiz", demoStatus: "Demo-Status", dealStatus: "Abschluss", nextCheck: "Nächste Prüfung", contractDate: "Vertrag am", contractValue: "Vertragswert", customerPaidAt: "Erste Zahlung des Kunden am", paidSum: "Auftragswert 1. Jahr", feeAmount: "Pauschale", feeStatus: "Status Pauschale", feeInvoiceNo: "Rechnung Pauschale", feeInvoicedAt: "Pauschale abgerechnet am", feePaidAt: "Pauschale erhalten am", commRate: "Provisionssatz", commStatus: "Status Provision", commInvoiceNo: "Rechnung Provision", commInvoicedAt: "Provision abgerechnet am", commPaidAt: "Provision erhalten am", _del: "Gelöscht", createdAt: "Erstellt", legacyStatus: "Alter Status" };
+// Auftraggeber: "a" = Provisionsvertrieb (bestehend), "b" = Stundenabrechnung ohne Kundendaten.
+// Namen, Betriebsstätten usw. stehen nur in den verschlüsselten Einstellungen, nicht im Code.
+const TYPES = {
+  a: [
+    { t: "AV", label: "Anrufversuch", btn: "AV", kpi: "AV", key: "a", main: true },
+    { t: "K", label: "Kontakt", btn: "Kontakt", kpi: "K", key: "k", main: true },
+    { t: "QK", label: "Qualifizierter Kontakt", kpi: "QK", key: "q", main: true },
+    { t: "TF", label: "Terminfrage", kpi: "TF", key: "f" },
+    { t: "T", label: "Termin", kpi: "Termine", key: "t" },
+    { t: "NT", label: "Neuterminierung", kpi: "Neuterminierungen", key: "n" },
+    { t: "ABSAGE", label: "Absage", kpi: "Absagen", key: "x" },
+    { t: "EMAIL", label: "E-Mail", kpi: "E-Mails", key: "e" }
+  ],
+  b: [
+    { t: "A", label: "Anwahlversuch", kpi: "A · Anwahl", key: "a", main: true },
+    { t: "Z", label: "Zentrale / Vorzimmer", kpi: "Z · Zentrale", key: "z", main: true },
+    { t: "K", label: "Kontakt ohne Entscheider", kpi: "K · Kontakt", key: "k", main: true },
+    { t: "Q", label: "Qualifiziertes Gespräch", kpi: "Q · Qualifiziert", key: "q", main: true },
+    { t: "O", label: "Angebot nachgefasst", kpi: "O · Angebot", key: "o" },
+    { t: "T", label: "Termin", kpi: "T · Termine", key: "t" },
+    { t: "N", label: "Neuterminierung", kpi: "N · Neuterm.", key: "n" },
+    { t: "X", label: "Kein Bedarf / Absage", kpi: "X · Absage", key: "x" },
+    { t: "E", label: "E-Mail", kpi: "E · E-Mail", key: "e" },
+    { t: "W", label: "Wiedervorlage", kpi: "W · Wiedervorl.", key: "w" }
+  ]
+};
+const GOALS = { a: [["calls", "goalCalls", "Ziel Gesamt"], ["QK", "goalQk", "Ziel QK"], ["TF", "goalTf", "Ziel TF"]], b: [["calls", "goalCalls", "Ziel Gesamt"], ["Q", "goalQ", "Ziel Q"]] };
+const ACTIVITIES = ["Telefonie", "SAP-Dokumentation", "Recherche", "E-Mails", "Jour fixe", "Onboarding", "Wochenbericht", "Einrichtung", "Technik", "Sonstiges"];
+const DEFAULTS_B = { name: "Auftraggeber 2", goalCalls: 80, goalQ: 3, hourlyRate: 40, bonus: 100, vat: 19, sites: [], trades: [], sources: ["Bestandskunde", "Neukunde", "Offenes Angebot"] };
+const BILL = { offen: "Nicht abgerechnet", abgerechnet: "Abgerechnet, Zahlung offen", bezahlt: "Bezahlt" };
+const FIELD_LABELS = { nr: "Nr.", site: "Betriebsstätte", trade: "Gewerk", sap: "SAP-Vorgang", bonus: "Prämie", crmLink: "CRM-Link", email: "E-Mail", company: "Firma", product: "Produkt", appointmentDate: "Demo am", source: "Quelle", notes: "Notiz", demoStatus: "Demo-Status", dealStatus: "Abschluss", nextCheck: "Nächste Prüfung", contractDate: "Vertrag am", contractValue: "Vertragswert", customerPaidAt: "Erste Zahlung des Kunden am", paidSum: "Auftragswert 1. Jahr", feeAmount: "Pauschale", feeStatus: "Status Pauschale", feeInvoiceNo: "Rechnung Pauschale", feeInvoicedAt: "Pauschale abgerechnet am", feePaidAt: "Pauschale erhalten am", commRate: "Provisionssatz", commStatus: "Status Provision", commInvoiceNo: "Rechnung Provision", commInvoicedAt: "Provision abgerechnet am", commPaidAt: "Provision erhalten am", _del: "Gelöscht", createdAt: "Erstellt", legacyStatus: "Alter Status" };
 
 // ---------- Hilfsfunktionen ----------
 const $ = s => document.querySelector(s);
@@ -184,47 +213,69 @@ const confirmed = new Map();   // eigener Dateiname -> Anzahl bestätigt gespeic
 const dirty = new Set();
 const blocked = new Set();     // eigene Dateien, die nicht gelesen werden konnten -> nie überschreiben
 const readErrors = [];
-let db = emptyDb();
+let client = ls.get(LSK.client) === "b" ? "b" : "a";
+let dbs = { a: emptyDb(), b: emptyDb() };
+let db = dbs[client];
 let lastSaveOk = null, syncState = "ok", syncMsg = "", retryDelay = 0, saveTimer = null, saving = false;
 
-function emptyDb() { return { events: new Map(), sessions: new Map(), appointments: new Map(), settings: new Map(), devices: new Map() }; }
-const FILE_RE = /^(log|imp)_([a-f0-9]{12}|legacy)_([0-9A-Za-z-]+)\.json$/;
+function emptyDb() { return { events: new Map(), sessions: new Map(), appointments: new Map(), settings: new Map(), devices: new Map(), billing: new Map(), reports: new Map() }; }
+// Dateien von Auftraggeber b beginnen mit "b-" und lassen sich so getrennt endgültig löschen.
+const FILE_RE = /^(b-)?(log|imp)_([a-f0-9]{12}|legacy)_([0-9A-Za-z-]+)\.json$/;
+const isB = name => /^b-/.test(name);
 const altNames = new Map();
-function fileForOp(t) {
-  const base = `log_${deviceId}_${t.slice(0, 7)}.json`;
+function fileForOp(t, k = "a") {
+  const base = `${k === "b" ? "b-" : ""}log_${deviceId}_${t.slice(0, 7)}.json`;
   if (!blocked.has(base)) return base;
-  if (!altNames.has(base)) altNames.set(base, `log_${deviceId}_${t.slice(0, 7)}-b${randHex(3)}.json`);
+  if (!altNames.has(base)) altNames.set(base, base.replace(".json", `-b${randHex(3)}.json`));
   return altNames.get(base);
 }
 
 function applyOp(d, o) {
-  const coll = d[o.c]; if (!coll) return;
+  const coll = d[o.k === "b" ? "b" : "a"][o.c]; if (!coll) return;
   const prev = coll.get(o.r) || { id: o.r, _created: o.t, _dev: o.d };
   coll.set(o.r, Object.assign({}, prev, o.p, { _updated: o.t }));
 }
+// Zeitpunkt der letzten endgültigen Löschung von Auftraggeber b (alles davor gilt als nie vorhanden)
+function purgeTime() { let pt = ""; for (const ops of logs.values()) for (const o of ops) if (o.c === "settings" && o.r === "purge" && !o.k && o.p?.b > pt) pt = o.p.b; return pt; }
 function allOps(until) {
-  const seen = new Set(), all = [];
-  for (const ops of logs.values()) for (const o of ops) { if (seen.has(o.i)) continue; seen.add(o.i); if (!until || o.t <= until) all.push(o); }
+  const seen = new Set(), all = [], pt = purgeTime();
+  for (const ops of logs.values()) for (const o of ops) { if (seen.has(o.i)) continue; seen.add(o.i); if (o.k === "b" && pt && o.t <= pt) continue; if (!until || o.t <= until) all.push(o); }
   all.sort((a, b) => a.t < b.t ? -1 : a.t > b.t ? 1 : a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
   return all;
 }
-function buildDb(until) { const d = emptyDb(); for (const o of allOps(until)) applyOp(d, o); return d; }
-function rebuild() { db = buildDb(); }
+function buildDb(until) { const d = { a: emptyDb(), b: emptyDb() }; for (const o of allOps(until)) applyOp(d, o); return d; }
+// Gelöschte b-Daten auch aus dem Speicher entfernen, damit sie nie wieder hochgeladen werden
+function applyPurge() {
+  const pt = purgeTime(); if (!pt) return;
+  for (const [name, ops] of [...logs]) {
+    if (!ops.some(o => o.k === "b" && o.t <= pt)) continue;
+    const keep = ops.filter(o => !(o.k === "b" && o.t <= pt));
+    if (name.startsWith("r:")) { logs.set(name, keep); continue; }
+    fileMeta.delete(name); confirmed.delete(name);
+    if (keep.length) { logs.set(name, keep); dirty.add(name); } else { logs.delete(name); dirty.delete(name); }
+  }
+}
+function rebuild() { applyPurge(); dbs = buildDb(); db = dbs[client]; }
 
 function addOps(list) {
   const t = nowIso();
   for (const x of list) {
+    const k = x.k || client;
     const o = { i: uid(), t, d: deviceId, c: x.c, r: x.r, p: x.p };
-    const name = fileForOp(t);
+    if (k === "b") o.k = "b";
+    const name = fileForOp(t, k);
     if (!logs.has(name)) logs.set(name, []);
     logs.get(name).push(o); dirty.add(name);
-    applyOp(db, o);
+    applyOp(dbs, o);
   }
   persistPending(); scheduleSave(); renderAll();
 }
-const put = (c, r, p) => addOps([{ c, r, p }]);
-const live = c => [...db[c].values()].filter(r => !r._del);
-const S = () => Object.assign({}, DEFAULTS, db.settings.get("main") || {});
+const put = (c, r, p, k) => addOps([{ c, r, p, k }]);
+const live = (c, k = client) => [...dbs[k][c].values()].filter(r => !r._del);
+const SA = () => Object.assign({}, DEFAULTS, dbs.a.settings.get("main") || {}, { name: dbs.a.settings.get("main")?.name || "Auftraggeber 1" });
+const SB = () => Object.assign({}, DEFAULTS_B, dbs.b.settings.get("main") || {});
+const S = () => client === "b" ? SB() : SA();
+const clientName = k => (k === "b" ? SB() : SA()).name;
 
 function unsavedCount() { let n = 0; for (const name of dirty) n += (logs.get(name)?.length || 0) - (confirmed.get(name) || 0); return Math.max(0, n); }
 
@@ -242,7 +293,7 @@ async function restorePending() {
   try {
     const w = JSON.parse(raw); if (w.vid !== vault.id) return 0;
     const ops = await unseal(dek, w.data); const have = new Set(allOps().map(o => o.i)); let n = 0;
-    for (const o of ops) { if (have.has(o.i)) continue; const name = fileForOp(o.t); if (!logs.has(name)) logs.set(name, []); logs.get(name).push(o); dirty.add(name); n++; }
+    for (const o of ops) { if (have.has(o.i)) continue; const name = fileForOp(o.t, o.k); if (!logs.has(name)) logs.set(name, []); logs.get(name).push(o); dirty.add(name); n++; }
     return n;
   } catch { return 0; }
 }
@@ -280,16 +331,17 @@ async function loadAll(isRefresh = false) {
   const todo = [];
   for (const f of list) {
     const m = FILE_RE.exec(f.name); if (!m) continue;
-    if (m[2] === deviceId) { if (isRefresh) continue; todo.push({ f, own: true }); }
-    else if (remoteMeta.get(f.id) !== f.modifiedTime) todo.push({ f, own: false });
+    if (m[3] === deviceId) { if (isRefresh) continue; todo.push({ f, m, own: true }); }
+    else if (remoteMeta.get(f.id) !== f.modifiedTime) todo.push({ f, m, own: false });
   }
   let changed = false;
   for (let i = 0; i < todo.length; i += 4) {
-    await Promise.all(todo.slice(i, i + 4).map(async ({ f, own }) => {
+    await Promise.all(todo.slice(i, i + 4).map(async ({ f, m, own }) => {
       let data;
       try { data = await unseal(dek, await downloadFile(f.id)); }
       catch (e) { if (e.auth) throw e; if (own) blocked.add(f.name); readErrors.push(f.name); return; }
       const ops = Array.isArray(data.ops) ? data.ops : [];
+      if (m[1]) ops.forEach(o => { o.k = "b"; }); else ops.forEach(o => { delete o.k; });
       if (own) {
         const ex = logs.get(f.name);
         if (ex) { const ids = new Set(ex.map(o => o.i)); for (const o of ops) if (!ids.has(o.i)) ex.push(o); ex.sort((a, b) => a.t < b.t ? -1 : 1); dirty.add(f.name); }
@@ -394,12 +446,12 @@ async function openApp() {
   await loadAll(false);
   const restored = await restorePending();
   rebuild();
-  const dev = db.devices.get(deviceId);
+  const dev = dbs.a.devices.get(deviceId);
   const name = ls.get(LSK.deviceName) || "Gerät";
-  if (!dev || dev.name !== name || localDate(dev.lastSeen) !== today()) put("devices", deviceId, { name, lastSeen: nowIso(), platform: navigator.platform || "" });
+  if (!dev || dev.name !== name || localDate(dev.lastSeen) !== today()) put("devices", deviceId, { name, lastSeen: nowIso(), platform: navigator.platform || "" }, "a");
   if (dirty.size) scheduleSave(100);
   $("#gate").hidden = true; $("#app").hidden = false;
-  initForms(); renderAll();
+  initForms(); applyClient(); renderAll();
   if (restored) toast(`${restored} zuvor nicht übertragene Einträge werden jetzt gespeichert.`);
   if (readErrors.length) toast(`${readErrors.length} Datei(en) konnten nicht gelesen werden – siehe Daten & Sicherheit.`, true);
   pollTimer = setInterval(poll, 60000);
@@ -407,12 +459,16 @@ async function openApp() {
 }
 
 // ---------- Telefonie ----------
-function counts(events) { const o = {}; Object.keys(LABELS).forEach(k => o[k] = 0); for (const e of events) if (o[e.type] !== undefined) o[e.type]++; o.calls = o.AV + o.K + o.QK; return o; }
+const typeLabel = (t, k = client) => TYPES[k].find(x => x.t === t)?.label || t;
+const mainTypes = (k = client) => TYPES[k].filter(x => x.main).map(x => x.t);
+function counts(events, k = client) { const o = {}; TYPES[k].forEach(x => o[x.t] = 0); for (const e of events) if (o[e.type] !== undefined) o[e.type]++; o.calls = mainTypes(k).reduce((t, x) => t + o[x], 0); return o; }
+const countRule = (k = client) => `Gesamt = ${mainTypes(k).join(" + ")}`;
 const todayEvents = () => live("events").filter(e => e.date === today());
 function recordEvent(type, extra = {}) {
+  if (!TYPES[client].some(x => x.t === type)) return;
   const id = uid();
   put("events", id, { type, date: today(), ts: nowIso(), dev: deviceId, ...extra });
-  toast(`${LABELS[type]} erfasst`);
+  toast(`${typeLabel(type)} erfasst`);
 }
 function undoLast() {
   const ev = todayEvents().sort((a, b) => b.ts.localeCompare(a.ts))[0]; if (!ev) return;
@@ -423,21 +479,50 @@ function undoLast() {
   }
   addOps(ops); toast("Letzten Eintrag zurückgenommen");
 }
-function activeSession() { return live("sessions").filter(s => !s.endAt).sort((a, b) => (b.startAt || "").localeCompare(a.startAt || ""))[0] || null; }
+function activeSession(k = client) { return live("sessions", k).filter(s => !s.endAt).sort((a, b) => (b.startAt || "").localeCompare(a.startAt || ""))[0] || null; }
 function elapsedMs(a, at = Date.now()) { if (!a) return 0; const end = a.pausedAt ? new Date(a.pausedAt).getTime() : at; return Math.max(0, end - new Date(a.startAt).getTime() - num(a.pauseMs)); }
 function sessionMinutes(s) { return s.endAt ? num(s.minutes) : elapsedMs(s) / 60000; }
+function closePatch(a, endAt = nowIso()) {
+  const endMs = new Date(endAt).getTime();
+  let pauseMs = num(a.pauseMs); if (a.pausedAt) pauseMs += Math.max(0, endMs - new Date(a.pausedAt).getTime());
+  return { endAt, pausedAt: null, pauseMs, minutes: Math.max(0, (endMs - new Date(a.startAt).getTime() - pauseMs) / 60000) };
+}
+// Tätigkeit (nur Auftraggeber b, Abrechnung nach Stunden)
+function curActivity() {
+  if (client !== "b") return {};
+  const act = ACTIVITIES.includes($("#activity").value) ? $("#activity").value : ACTIVITIES[0];
+  return { activity: act, activityNote: act === "Sonstiges" ? $("#activityNote").value.trim().slice(0, 80) : "" };
+}
+const actDiffers = (a, act) => client === "b" && ((a.activity || "") !== act.activity || (a.activityNote || "") !== act.activityNote);
+const newSession = act => ({ c: "sessions", r: uid(), p: { date: today(), startAt: nowIso(), pauseMs: 0, pausedAt: null, endAt: null, dev: deviceId, ...act } });
 function startTimer() {
-  const a = activeSession();
-  if (!a) put("sessions", uid(), { date: today(), startAt: nowIso(), pauseMs: 0, pausedAt: null, endAt: null, dev: deviceId });
-  else if (a.pausedAt) put("sessions", a.id, { pauseMs: num(a.pauseMs) + (Date.now() - new Date(a.pausedAt).getTime()), pausedAt: null });
+  const ops = [], other = client === "a" ? "b" : "a", oa = activeSession(other);
+  if (oa) { // Es läuft immer nur eine Arbeitszeit, auch über beide Auftraggeber hinweg.
+    if (oa.date !== today()) { toast(`Bei „${clientName(other)}“ läuft noch eine Arbeitszeit vom ${fmtDate(oa.date)}. Bitte dort zuerst das Ende nachtragen.`, true); return; }
+    ops.push({ c: "sessions", r: oa.id, p: closePatch(oa), k: other });
+  }
+  const a = activeSession(), act = curActivity();
+  if (!a) ops.push(newSession(act));
+  else if (a.pausedAt) {
+    if (actDiffers(a, act)) ops.push({ c: "sessions", r: a.id, p: closePatch(a) }, newSession(act));
+    else ops.push({ c: "sessions", r: a.id, p: { pauseMs: num(a.pauseMs) + (Date.now() - new Date(a.pausedAt).getTime()), pausedAt: null } });
+  } else return;
+  addOps(ops);
+  if (oa) toast(`Arbeitszeit bei „${clientName(other)}“ beendet, hier gestartet`);
+}
+function changeActivity() {
+  ls.set(LSK.activity, $("#activity").value);
+  $("#activityNoteWrap").hidden = $("#activity").value !== "Sonstiges";
+  const a = activeSession(), act = curActivity();
+  if (!a || a.pausedAt || !actDiffers(a, act)) return;
+  if (!a.activity || a.activity === act.activity) { put("sessions", a.id, { activity: act.activity, activityNote: act.activityNote }); return; }
+  addOps([{ c: "sessions", r: a.id, p: closePatch(a) }, newSession(act)]);
+  toast(`Tätigkeit gewechselt: ${act.activity}`);
 }
 function pauseTimer() { const a = activeSession(); if (a && !a.pausedAt) put("sessions", a.id, { pausedAt: nowIso() }); }
 function endTimer(endAtIso) {
   const a = activeSession(); if (!a) return;
-  const endAt = endAtIso || nowIso(); const endMs = new Date(endAt).getTime();
-  let pauseMs = num(a.pauseMs); if (a.pausedAt) pauseMs += Math.max(0, endMs - new Date(a.pausedAt).getTime());
-  const minutes = Math.max(0, (endMs - new Date(a.startAt).getTime() - pauseMs) / 60000);
-  put("sessions", a.id, { endAt, pausedAt: null, pauseMs, minutes });
+  put("sessions", a.id, closePatch(a, endAtIso || nowIso()));
   toast("Arbeitszeit gespeichert");
 }
 async function fixStaleSession() {
@@ -458,7 +543,7 @@ function ladderNext(demoIso, from = today()) {
   return c;
 }
 const custLabel = a => a.company && a.email ? `${a.company} · ${a.email}` : (a.email || a.company || (a.crmLink ? "CRM-Link" : "ohne Kennung"));
-function commAmount(a) { return round2(num(a.paidSum) * num(a.commRate ?? S().commissionRate) / 100); }
+function commAmount(a) { return round2(num(a.paidSum) * num(a.commRate ?? SA().commissionRate) / 100); }
 function demoClass(s) { return s === "stattgefunden" ? "done" : ["noshow", "abgesagt"].includes(s) ? "bad" : s === "verschoben" ? "warn" : ""; }
 function dealClass(s) { return s === "bezahlt" ? "done" : s === "verloren" ? "bad" : ["angebot", "vertrag"].includes(s) ? "warn" : ""; }
 
@@ -474,10 +559,54 @@ function initForms() {
   fillSelect($("#fDemo"), Object.entries(DEMO)); fillSelect($("#apDemo"), Object.entries(DEMO), "Alle");
   fillSelect($("#fDeal"), Object.entries(DEAL)); fillSelect($("#apDeal"), Object.entries(DEAL), "Alle");
   fillSelect($("#fFeeStatus"), Object.entries(PAY)); fillSelect($("#fCommStatus"), Object.entries(PAY));
-  fillSelect($("#arType"), Object.entries(LABELS), "Alle");
+  fillSelect($("#bStatus"), Object.entries(DEMO)); fillSelect($("#bfStatus"), Object.entries(DEMO), "Alle");
+  const A = ACTIVITIES.map(a => [a, a]);
+  fillSelect($("#activity"), A); fillSelect($("#manualActivity"), A);
+  $("#activity").value = ACTIVITIES.includes(ls.get(LSK.activity)) ? ls.get(LSK.activity) : ACTIVITIES[0];
+  $("#activityNoteWrap").hidden = $("#activity").value !== "Sonstiges";
   $("#manualDate").value = today();
-  setRange("an", "month"); setRange("ar", "all");
+  $("#billMonth").value = today().slice(0, 7); $("#weekDay").value = today();
+  setRange("an", "month"); setRange("ar", "all"); setRange("anb", "month");
 }
+
+// ---------- Auftraggeber ----------
+function applyClient() {
+  db = dbs[client];
+  document.body.classList.toggle("client-a", client === "a"); document.body.classList.toggle("client-b", client === "b");
+  fillSelect($("#arType"), TYPES[client].map(x => [x.t, x.label]), "Alle");
+  buildTracker();
+  const cur = $(".view.active")?.id, swap = { appointments: "appointmentsB", appointmentsB: "appointments", commission: "billingB", billingB: "commission", analysis: "analysisB", analysisB: "analysis" };
+  const btn = $(`nav button[data-view="${cur}"]`);
+  if (btn && btn.dataset.only && btn.dataset.only !== client) showView(swap[cur] || "tracker");
+}
+function switchClient(k) {
+  if (k === client || dialogOpen()) return;
+  client = k; ls.set(LSK.client, k); applyClient(); renderAll();
+  toast(`Auftraggeber: ${clientName(k)}`);
+}
+function showView(id) { $$("nav button").forEach(x => x.classList.toggle("active", x.dataset.view === id)); $$(".view").forEach(v => v.classList.toggle("active", v.id === id)); }
+function buildTracker() {
+  const T = TYPES[client];
+  $("#goalBar").innerHTML = GOALS[client].map(([, key, label]) => `<div class="field small"><label for="g_${key}">${esc(label)}</label><input id="g_${key}" data-goal="${key}" type="number" min="0" step="1"></div>`).join("");
+  const tile = (id, name) => `<div class="kpi"><div class="name">${esc(name)}</div><div id="kpi_${id}" class="value">0</div><div id="goal_${id}" class="goal"></div></div>`;
+  $("#kpiMain").innerHTML = tile("calls", "Gesamt") + T.filter(x => x.main).map(x => tile(x.t, x.kpi)).join("");
+  $("#kpiExtra").innerHTML = T.filter(x => !x.main).map(x => tile(x.t, x.kpi)).join("");
+  const btn = x => `<button type="button" class="action${x.main ? "" : " secondary"}" ${x.t === "T" ? 'data-appt="1"' : `data-event="${x.t}"`}>${esc(x.btn || x.label)}<span class="shortcut">${x.key.toUpperCase()}</span></button>`;
+  $("#actMain").innerHTML = T.filter(x => x.main).map(btn).join("");
+  $("#actExtra").innerHTML = T.filter(x => !x.main).map(btn).join("");
+  $("#countRuleText").textContent = `${countRule()}. ${T.filter(x => !x.main).map(x => x.label).join(", ")} werden getrennt erfasst.`;
+  $("#keyHelpText").textContent = `Solange kein Eingabefeld und kein Fenster aktiv ist: ${T.map(x => x.key.toUpperCase()).join(", ")}. Gedrückt gehaltene Tasten zählen nur einmal.`;
+}
+function renderHeader() {
+  $("#swA").textContent = clientName("a"); $("#swB").textContent = clientName("b");
+  $$(".switch button").forEach(b => b.classList.toggle("on", b.dataset.client === client));
+  const other = client === "a" ? "b" : "a", n = checkCount(other);
+  const sw = other === "a" ? $("#swA") : $("#swB");
+  if (n) sw.insertAdjacentHTML("beforeend", ` <span class="badge" title="Termine zu prüfen">${n}</span>`);
+  $("#clientTag").textContent = clientName(client);
+  document.title = `Anrufbuch · ${clientName(client)}`;
+}
+const openAppt = id => client === "b" ? openB(id) : openAppointment(id);
 
 function openAppointment(id = "") {
   const a = id ? db.appointments.get(id) : null; const s = S();
@@ -553,10 +682,10 @@ function deleteAppointment() {
   if (evs.length && confirm("Soll auch die Zählung „Termin“ vom Buchungstag entfernt werden? (Nur wählen, wenn der Termin versehentlich erfasst wurde.)")) evs.forEach(e => ops.push({ c: "events", r: e.id, p: { _del: true } }));
   addOps(ops); $("#apDialog").close(); toast("Termin gelöscht");
 }
-function renderHistory(id) {
+function renderHistory(id, target = "#historyList") {
   const ops = allOps().filter(o => o.c === "appointments" && o.r === id);
-  const devName = d => db.devices.get(d)?.name || (d === "legacy" ? "Alter Tracker" : "Gerät");
-  $("#historyList").innerHTML = ops.slice().reverse().map(o => {
+  const devName = d => dbs.a.devices.get(d)?.name || (d === "legacy" ? "Alter Tracker" : "Gerät");
+  $(target).innerHTML = ops.slice().reverse().map(o => {
     const parts = Object.entries(o.p).map(([k, v]) => {
       let val = v; if (k === "demoStatus") val = DEMO[v] || v; else if (k === "dealStatus") val = DEAL[v] || v; else if (/Status$/.test(k)) val = PAY[v] || v; else if (k === "appointmentDate") val = fmtDateTime(v); else if (k === "_del") val = v ? "ja" : "wiederhergestellt";
       return `${esc(FIELD_LABELS[k] || k)}: <b>${esc(val === null || val === "" ? "–" : val)}</b>`;
@@ -565,22 +694,93 @@ function renderHistory(id) {
   }).join("") || "<div>Keine Einträge</div>";
 }
 
+// ---------- Termine Auftraggeber b (ohne Kundendaten) ----------
+const SAP_RE = /^(?=.*\d)[A-Za-z0-9./ -]{1,30}$/;
+const bLabel = a => `Termin #${a.nr || "?"}${a.site ? " · " + a.site : ""}`;
+const apLabel = a => client === "b" ? bLabel(a) : custLabel(a);
+function optList(el, list, cur, empty = "– keine Angabe –") {
+  const items = [...list]; if (cur && !items.includes(cur)) items.push(cur);
+  el.innerHTML = `<option value="">${esc(empty)}</option>` + items.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+  el.value = cur || "";
+}
+function openB(id = "") {
+  const a = id ? dbs.b.appointments.get(id) : null, s = SB();
+  $("#bId").value = a?.id || "";
+  $("#bTitle").textContent = a ? `${bLabel(a)} bearbeiten` : "Termin erfassen";
+  $("#bDate").value = toLocalInput(a?.appointmentDate || new Date(Date.now() + 86400000).toISOString());
+  $("#bStatus").value = a?.demoStatus || "offen";
+  optList($("#bSite"), s.sites, a?.site); optList($("#bTrade"), s.trades, a?.trade); optList($("#bSource"), s.sources, a ? a.source : (s.lastSource || ""));
+  $("#bSap").value = a?.sap || ""; $("#bBonus").value = a?.bonus ?? s.bonus;
+  $("#bListHint").hidden = !!(s.sites.length && s.trades.length);
+  $("#bHistoryDetails").hidden = !a; $("#bHistoryDetails").open = false;
+  $("#bDelete").hidden = !a; $("#bError").hidden = true;
+  if (a) renderHistory(a.id, "#bHistoryList");
+  $("#bDialog").showModal();
+  setTimeout(() => (a ? $("#bStatus") : $("#bDate")).focus(), 30);
+}
+function saveB(e) {
+  e.preventDefault();
+  const id = $("#bId").value, old = id ? dbs.b.appointments.get(id) : null;
+  const err = m => { const el = $("#bError"); el.textContent = m; el.hidden = false; };
+  if (!$("#bDate").value) return err("Bitte Datum und Uhrzeit des Termins eintragen.");
+  const sap = $("#bSap").value.trim();
+  if (sap && !SAP_RE.test(sap)) return err("Die SAP-Vorgangsnummer darf nur Ziffern, Buchstaben, Punkt, Bindestrich und Schrägstrich enthalten und muss mindestens eine Ziffer haben. Keine Namen eintragen.");
+  const p = { appointmentDate: new Date($("#bDate").value).toISOString(), demoStatus: $("#bStatus").value, site: $("#bSite").value, trade: $("#bTrade").value, source: $("#bSource").value, sap, bonus: Math.max(0, num($("#bBonus").value)) };
+  if (old) {
+    const diff = {}; for (const k of Object.keys(p)) if (JSON.stringify(old[k] ?? null) !== JSON.stringify(p[k] ?? null) && !(old[k] === undefined && p[k] === "")) diff[k] = p[k];
+    if (Object.keys(diff).length) put("appointments", id, diff, "b");
+    toast(Object.keys(diff).length ? "Termin aktualisiert" : "Keine Änderung");
+  } else {
+    const nid = uid(), nr = Math.max(0, ...[...dbs.b.appointments.values()].map(x => num(x.nr))) + 1;
+    addOps([
+      { c: "appointments", r: nid, p: { ...p, nr, createdAt: nowIso() }, k: "b" },
+      { c: "events", r: uid(), p: { type: "T", date: today(), ts: nowIso(), appointmentId: nid, dev: deviceId }, k: "b" },
+      ...(p.source && p.source !== SB().lastSource ? [{ c: "settings", r: "main", p: { lastSource: p.source }, k: "b" }] : [])
+    ]);
+    toast(`Termin #${nr} gespeichert`);
+  }
+  $("#bDialog").close();
+}
+function deleteB() {
+  const id = $("#bId").value; if (!id) return;
+  if (!confirm("Diesen Termin löschen? (Er bleibt im Protokoll und kann wiederhergestellt werden.)")) return;
+  const ops = [{ c: "appointments", r: id, p: { _del: true }, k: "b" }];
+  const evs = live("events", "b").filter(e => e.appointmentId === id);
+  if (evs.length && confirm("Soll auch die Zählung „Termin“ vom Buchungstag entfernt werden? (Nur wählen, wenn der Termin versehentlich erfasst wurde.)")) evs.forEach(e => ops.push({ c: "events", r: e.id, p: { _del: true }, k: "b" }));
+  addOps(ops); $("#bDialog").close(); toast("Termin gelöscht");
+}
+function renderAppointmentsB() {
+  const s = SB(), fs = $("#bfStatus").value, fsite = $("#bfSite").value, from = $("#bfFrom").value || "0000", to = $("#bfTo").value || "9999";
+  const sites = [...new Set([...s.sites, ...live("appointments", "b").map(a => a.site).filter(Boolean)])];
+  if ($("#bfSite").dataset.k !== sites.join("|")) { const v = $("#bfSite").value; fillSelect($("#bfSite"), sites.map(x => [x, x]), "Alle"); $("#bfSite").value = sites.includes(v) ? v : ""; $("#bfSite").dataset.k = sites.join("|"); }
+  const rows = live("appointments", "b").filter(a => (!fs || (a.demoStatus || "offen") === fs) && (!fsite || a.site === fsite) && localDate(a.appointmentDate) >= from && localDate(a.appointmentDate) <= to)
+    .sort((a, b) => (b.appointmentDate || "").localeCompare(a.appointmentDate || ""));
+  $("#bCount").textContent = `${rows.length} Termin${rows.length === 1 ? "" : "e"} · davon stattgefunden: ${rows.filter(a => a.demoStatus === "stattgefunden").length}`;
+  $("#bRows").innerHTML = rows.length ? rows.slice(0, 1000).map(a => {
+    const m = localDate(a.appointmentDate).slice(0, 7), bill = dbs.b.billing.get(m);
+    return `<tr><td>${esc(a.nr || "")}</td><td class="nowrap">${fmtDateTime(a.appointmentDate)}</td><td>${esc(a.site || "–")}</td><td>${esc(a.trade || "–")}</td><td>${esc(a.source || "–")}</td><td>${esc(a.sap || "–")}</td><td><span class="status ${demoClass(a.demoStatus)}">${esc(DEMO[a.demoStatus || "offen"])}</span></td><td class="right nowrap">${a.demoStatus === "stattgefunden" ? euro(a.bonus) : "–"}</td><td class="nowrap">${a.demoStatus === "stattgefunden" ? esc(monthName(m)) + (bill && bill.status !== "offen" ? " ✓" : "") : ""}</td><td><button class="mini" data-act="edit" data-id="${a.id}">Bearbeiten</button></td></tr>`;
+  }).join("") : `<tr><td colspan="10" class="empty">Keine Termine gefunden.</td></tr>`;
+}
+
 // ---------- Prüfliste ----------
-function checkLists() {
+function checkLists(k = client) {
   const now = new Date().toISOString(), t = today();
-  const aps = live("appointments");
+  const aps = live("appointments", k);
   const demo = aps.filter(a => ["offen", "verschoben"].includes(a.demoStatus || "offen") && a.appointmentDate && a.appointmentDate < now).sort((a, b) => a.appointmentDate.localeCompare(b.appointmentDate));
-  const deal = aps.filter(a => a.demoStatus === "stattgefunden" && ["offen", "angebot", "vertrag"].includes(a.dealStatus || "offen") && (!a.nextCheck || a.nextCheck <= t)).sort((a, b) => (a.nextCheck || "").localeCompare(b.nextCheck || ""));
+  const deal = k === "b" ? [] : aps.filter(a => a.demoStatus === "stattgefunden" && ["offen", "angebot", "vertrag"].includes(a.dealStatus || "offen") && (!a.nextCheck || a.nextCheck <= t)).sort((a, b) => (a.nextCheck || "").localeCompare(b.nextCheck || ""));
   return { demo, deal };
 }
+const checkCount = k => { const l = checkLists(k); return l.demo.length + l.deal.length; };
 function itemHead(a, extra) {
+  if (client === "b") return `<div><div class="who">${esc(bLabel(a))}</div><div class="meta">Termin ${fmtDateTime(a.appointmentDate)}${a.trade ? " · " + esc(a.trade) : ""}${a.sap ? " · SAP " + esc(a.sap) : ""}${extra ? " · " + extra : ""}</div></div>`;
   return `<div><div class="who">${esc(custLabel(a))}</div><div class="meta">${esc(a.product)} · Demo ${fmtDateTime(a.appointmentDate)}${extra ? " · " + extra : ""}</div>${a.notes ? `<div class="meta">${esc(a.notes.slice(0, 160))}</div>` : ""}</div>`;
 }
-const crmBtns = a => `${safeUrl(a.crmLink || "") ? `<button class="mini" data-act="crm" data-id="${a.id}">CRM öffnen</button>` : ""}${a.email ? `<button class="mini" data-act="mail" data-id="${a.id}">E-Mail kopieren</button>` : ""}<button class="mini" data-act="edit" data-id="${a.id}">Bearbeiten</button>`;
+const crmBtns = a => client === "b" ? `<button class="mini" data-act="edit" data-id="${a.id}">Bearbeiten</button>` : `${safeUrl(a.crmLink || "") ? `<button class="mini" data-act="crm" data-id="${a.id}">CRM öffnen</button>` : ""}${a.email ? `<button class="mini" data-act="mail" data-id="${a.id}">E-Mail kopieren</button>` : ""}<button class="mini" data-act="edit" data-id="${a.id}">Bearbeiten</button>`;
 function renderCheck() {
   const { demo, deal } = checkLists();
   $("#checkDemo").innerHTML = demo.length ? demo.map(a => `<div class="check-item">${itemHead(a, a.demoStatus === "verschoben" ? "verschoben" : "")}<div class="row-actions">${crmBtns(a)}<button class="mini green" data-act="demoYes" data-id="${a.id}">Stattgefunden</button><button class="mini" data-act="demoNoshow" data-id="${a.id}">No-Show</button><button class="mini" data-act="demoMove" data-id="${a.id}">Neuer Termin …</button><button class="mini danger" data-act="demoCancel" data-id="${a.id}">Abgesagt</button></div></div>`).join("") : `<div class="empty">Nichts offen.</div>`;
   $("#checkDeal").innerHTML = deal.length ? deal.map(a => `<div class="check-item">${itemHead(a, `${DEAL[a.dealStatus || "offen"]}${a.nextCheck ? " · fällig seit " + fmtDate(a.nextCheck) : ""}`)}<div class="row-actions">${crmBtns(a)}<button class="mini" data-act="dealOpen" data-id="${a.id}">Noch offen</button>${a.dealStatus !== "angebot" && a.dealStatus !== "vertrag" ? `<button class="mini" data-act="dealOffer" data-id="${a.id}">Angebot</button>` : ""}${a.dealStatus !== "vertrag" ? `<button class="mini" data-act="dealContract" data-id="${a.id}">Vertrag unterschrieben</button>` : ""}<button class="mini green" data-act="dealPaid" data-id="${a.id}">Kunde hat bezahlt …</button><button class="mini danger" data-act="dealLost" data-id="${a.id}">Verloren</button><button class="mini" data-act="dealDate" data-id="${a.id}">Wiedervorlage am …</button></div></div>`).join("") : `<div class="empty">Nichts fällig.</div>`;
+  if (client === "b") $("#checkDemo").innerHTML = $("#checkDemo").innerHTML.replace(/>No-Show</g, ">Nicht erschienen<");
   const n = demo.length + deal.length;
   $("#checkBadge").hidden = !n; $("#checkBadge").textContent = n;
   const h = $("#checkHint"); h.hidden = !n; h.textContent = `${n} Termin${n === 1 ? "" : "e"} zu prüfen (Reiter „Zu prüfen“).`;
@@ -591,12 +791,14 @@ async function checkAction(act, id) {
   switch (act) {
     case "crm": { const u = safeUrl(a.crmLink || ""); if (u) window.open(u, "_blank", "noopener,noreferrer"); return; }
     case "mail": try { await navigator.clipboard.writeText(a.email); toast("E-Mail kopiert"); } catch { prompt("E-Mail zum Kopieren:", a.email); } return;
-    case "edit": openAppointment(id); return;
-    case "demoYes": put("appointments", id, { demoStatus: "stattgefunden", feeStatus: a.feeStatus || "offen", nextCheck: ladderNext(a.appointmentDate) }); toast(`Demo bestätigt – ${euro(a.feeAmount ?? S().feeAmount)} Pauschale fällig`); return;
+    case "edit": openAppt(id); return;
+    case "demoYes":
+      if (client === "b") { put("appointments", id, { demoStatus: "stattgefunden" }); toast(`Termin bestätigt – ${euro(a.bonus ?? SB().bonus)} Prämie in der Monatsabrechnung`); return; }
+      put("appointments", id, { demoStatus: "stattgefunden", feeStatus: a.feeStatus || "offen", nextCheck: ladderNext(a.appointmentDate) }); toast(`Demo bestätigt – ${euro(a.feeAmount ?? S().feeAmount)} Pauschale fällig`); return;
     case "demoNoshow": put("appointments", id, { demoStatus: "noshow" }); toast("Als No-Show markiert"); return;
     case "demoCancel": put("appointments", id, { demoStatus: "abgesagt" }); toast("Als abgesagt markiert"); return;
     case "demoMove": {
-      const r = await ask("Neuer Demo-Termin", esc(custLabel(a)), [{ name: "d", label: "Demo am", type: "datetime-local", value: "", required: true }]);
+      const r = await ask(client === "b" ? "Neuer Termin" : "Neuer Demo-Termin", esc(apLabel(a)), [{ name: "d", label: client === "b" ? "Termin am" : "Demo am", type: "datetime-local", value: "", required: true }]);
       if (r) { put("appointments", id, { demoStatus: "verschoben", appointmentDate: new Date(r.d).toISOString() }); toast("Termin verschoben"); }
       return;
     }
@@ -638,9 +840,9 @@ function renderAppointments() {
 // ---------- Provisionen ----------
 function provItems() {
   const out = [];
-  for (const a of live("appointments")) {
+  for (const a of live("appointments", "a")) {
     if (a.demoStatus === "stattgefunden") out.push({ key: a.id + ":fee", a, kind: "fee", label: "Terminpauschale", date: localDate(a.appointmentDate), amount: num(a.feeAmount), status: a.feeStatus || "offen", inv: a.feeInvoiceNo, invAt: a.feeInvoicedAt, paidAt: a.feePaidAt });
-    if (a.dealStatus === "bezahlt" && num(a.paidSum) > 0) out.push({ key: a.id + ":comm", a, kind: "comm", label: `Provision ${deNum(a.commRate ?? S().commissionRate, 1)} % von ${euro(a.paidSum)}`, date: a.customerPaidAt || "", amount: commAmount(a), status: a.commStatus || "offen", inv: a.commInvoiceNo, invAt: a.commInvoicedAt, paidAt: a.commPaidAt });
+    if (a.dealStatus === "bezahlt" && num(a.paidSum) > 0) out.push({ key: a.id + ":comm", a, kind: "comm", label: `Provision ${deNum(a.commRate ?? SA().commissionRate, 1)} % von ${euro(a.paidSum)}`, date: a.customerPaidAt || "", amount: commAmount(a), status: a.commStatus || "offen", inv: a.commInvoiceNo, invAt: a.commInvoicedAt, paidAt: a.commPaidAt });
   }
   return out;
 }
@@ -691,21 +893,21 @@ function rangeOf(kind) {
 }
 function setRange(prefix, kind) {
   const [f, t] = rangeOf(kind);
-  if (prefix === "an") { $("#fromDate").value = f; $("#toDate").value = t; } else { $("#arFrom").value = f; $("#arTo").value = t; arLimit = 500; }
+  if (prefix === "an") { $("#fromDate").value = f; $("#toDate").value = t; } else if (prefix === "anb") { $("#fromDateB").value = f; $("#toDateB").value = t; } else { $("#arFrom").value = f; $("#arTo").value = t; arLimit = 500; }
 }
 function renderArchive() {
-  const f = $("#arFrom").value || "0000-01-01", t = $("#arTo").value || "9999-12-31", p = $("#arProduct").value, ty = $("#arType").value;
+  const f = $("#arFrom").value || "0000-01-01", t = $("#arTo").value || "9999-12-31", p = client === "a" ? $("#arProduct").value : "", ty = $("#arType").value;
   const rows = live("events").filter(e => e.date >= f && e.date <= t && (!p || e.product === p) && (!ty || e.type === ty)).sort((a, b) => (b.ts || "").localeCompare(a.ts || ""));
   const c = counts(rows);
-  $("#arCount").textContent = `${rows.length} Einträge · Gesamt (AV+K+QK) ${c.calls} · TF ${c.TF} · T ${c.T} · NT ${c.NT} · Absage ${c.ABSAGE} · E-Mail ${c.EMAIL}`;
-  const devName = d => db.devices.get(d)?.name || (d ? "–" : "Alter Tracker");
+  $("#arCount").textContent = `${rows.length} Einträge · ${countRule()}: ${c.calls} · ${TYPES[client].filter(x => !x.main).map(x => `${x.t} ${c[x.t]}`).join(" · ")}`;
+  const devName = d => dbs.a.devices.get(d)?.name || (d ? "–" : "Alter Tracker");
   $("#arRows").innerHTML = rows.length ? rows.slice(0, arLimit).map(e => {
     const a = e.appointmentId ? db.appointments.get(e.appointmentId) : null;
-    return `<tr><td class="nowrap">${fmtDate(e.date)}</td><td>${fmtTime(e.ts)}</td><td>${esc(LABELS[e.type] || e.type)}</td><td>${esc(e.product)}</td><td>${a ? `<button class="mini" data-act="edit" data-id="${a.id}">${esc(custLabel(a)).slice(0, 40)}</button>` : ""}</td><td class="muted">${esc(devName(e.dev))}</td><td><button class="mini danger" data-del-event="${e.id}">Löschen</button></td></tr>`;
-  }).join("") : `<tr><td colspan="7" class="empty">Keine Einträge im gewählten Zeitraum.</td></tr>`;
+    return `<tr><td class="nowrap">${fmtDate(e.date)}</td><td>${fmtTime(e.ts)}</td><td>${esc(typeLabel(e.type))}</td>${client === "a" ? `<td>${esc(e.product)}</td>` : ""}<td>${a ? `<button class="mini" data-act="edit" data-id="${a.id}">${esc(apLabel(a).slice(0, 40))}</button>` : ""}</td><td class="muted">${esc(devName(e.dev))}</td><td><button class="mini danger" data-del-event="${e.id}">Löschen</button></td></tr>`;
+  }).join("") : `<tr><td colspan="${client === "a" ? 7 : 6}" class="empty">Keine Einträge im gewählten Zeitraum.</td></tr>`;
   $("#arMore").innerHTML = rows.length > arLimit ? `<button class="btn" id="arMoreBtn" style="margin-top:10px">Weitere ${Math.min(500, rows.length - arLimit)} anzeigen</button>` : "";
   const ses = live("sessions").filter(s => s.date >= f && s.date <= t).sort((a, b) => (b.startAt || "").localeCompare(a.startAt || ""));
-  $("#sesRows").innerHTML = ses.length ? ses.slice(0, 500).map(s => `<tr><td class="nowrap">${fmtDate(s.date)}</td><td>${fmtTime(s.startAt)}</td><td>${s.endAt ? fmtTime(s.endAt) : "<b>läuft</b>"}</td><td class="right">${Math.round(num(s.pauseMs) / 60000)} min</td><td class="right">${dur(sessionMinutes(s))}</td><td>${s.manual ? "manuell" : "Timer"}</td><td>${s.endAt ? `<button class="mini danger" data-del-session="${s.id}">Löschen</button>` : ""}</td></tr>`).join("") : `<tr><td colspan="7" class="empty">Keine Arbeitszeiten im Zeitraum.</td></tr>`;
+  $("#sesRows").innerHTML = ses.length ? ses.slice(0, 500).map(s => `<tr><td class="nowrap">${fmtDate(s.date)}</td><td>${fmtTime(s.startAt)}</td><td>${s.endAt ? fmtTime(s.endAt) : "<b>läuft</b>"}</td><td class="right">${Math.round(num(s.pauseMs) / 60000)} min</td><td class="right">${dur(sessionMinutes(s))}</td><td>${esc(actText(s))}</td><td>${s.manual ? "manuell" : "Timer"}</td><td>${s.endAt ? `<button class="mini danger" data-del-session="${s.id}">Löschen</button>` : ""}</td></tr>`).join("") : `<tr><td colspan="8" class="empty">Keine Arbeitszeiten im Zeitraum.</td></tr>`;
 }
 
 // ---------- Auswertung ----------
@@ -744,25 +946,179 @@ function renderAnalysis() {
   $("#dailyRows").innerHTML = [...days.keys()].sort().reverse().slice(0, 400).map(d => { const x = days.get(d), dc = counts(x.ev); return `<tr><td>${fmtDate(d)}</td><td class="right">${dur(x.mins)}</td><td class="right">${dc.AV}</td><td class="right">${dc.K}</td><td class="right">${dc.QK}</td><td class="right"><b>${dc.calls}</b></td><td class="right">${dc.TF}</td><td class="right">${dc.T}</td><td class="right">${dc.NT}</td><td class="right">${dc.ABSAGE}</td><td class="right">${dc.EMAIL}</td><td class="right">${x.mins ? deNum(dc.calls / (x.mins / 60), 1) : "–"}</td></tr>`; }).join("") || `<tr><td colspan="12" class="empty">Keine Werte im gewählten Zeitraum.</td></tr>`;
 }
 
+// ---------- Abrechnung Auftraggeber b ----------
+const monthName = m => m ? new Intl.DateTimeFormat("de-DE", { month: "long", year: "numeric" }).format(new Date(m + "-15T12:00:00")) : "";
+const actText = s => s.activity ? s.activity + (s.activityNote ? `: ${s.activityNote}` : "") : (client === "b" ? "–" : "");
+const hrs = mins => deNum(mins / 60, 2);
+function byActivity(ses) { const m = new Map(); for (const x of ses) { const k = x.activity || "ohne Angabe"; m.set(k, (m.get(k) || 0) + sessionMinutes(x)); } return [...m].sort((a, b) => b[1] - a[1]); }
+function billData(m) {
+  const s = SB(), now = nowIso();
+  const ses = live("sessions", "b").filter(x => (x.date || "").startsWith(m)).sort((a, b) => (a.startAt || "").localeCompare(b.startAt || ""));
+  const mins = ses.reduce((t, x) => t + sessionMinutes(x), 0), hours = round2(mins / 60);
+  const inM = a => localDate(a.appointmentDate).startsWith(m);
+  const aps = live("appointments", "b").filter(a => a.demoStatus === "stattgefunden" && inM(a)).sort((a, b) => a.appointmentDate.localeCompare(b.appointmentDate));
+  const unconfirmed = live("appointments", "b").filter(a => inM(a) && ["offen", "verschoben"].includes(a.demoStatus || "offen") && a.appointmentDate < now).length;
+  const bonusSum = round2(aps.reduce((t, a) => t + num(a.bonus), 0)), hourAmt = round2(hours * num(s.hourlyRate));
+  const net = round2(hourAmt + bonusSum), vat = round2(net * num(s.vat) / 100), gross = round2(net + vat);
+  return { m, s, ses, mins, hours, aps, unconfirmed, running: ses.some(x => !x.endAt), bonusSum, hourAmt, net, vat, gross, acts: byActivity(ses), rec: dbs.b.billing.get(m) || null };
+}
+function billPositions(d) {
+  const bonuses = [...new Set(d.aps.map(a => num(a.bonus)))];
+  return [
+    ["Arbeitszeit", `${deNum(d.hours)} Std.`, euro(d.s.hourlyRate), euro(d.hourAmt)],
+    ["Terminprämien (stattgefundene Termine)", String(d.aps.length), d.aps.length ? (bonuses.length === 1 ? euro(bonuses[0]) : "verschieden") : euro(d.s.bonus), euro(d.bonusSum)],
+    ["Summe netto", "", "", euro(d.net), true],
+    [`Umsatzsteuer ${deNum(d.s.vat, num(d.s.vat) % 1 ? 1 : 0)} %`, "", "", euro(d.vat)],
+    ["Gesamt brutto", "", "", euro(d.gross), true]
+  ];
+}
+function billMonths() {
+  const ms = new Set([today().slice(0, 7)]);
+  live("sessions", "b").forEach(x => x.date && ms.add(x.date.slice(0, 7)));
+  live("appointments", "b").filter(a => a.demoStatus === "stattgefunden").forEach(a => ms.add(localDate(a.appointmentDate).slice(0, 7)));
+  dbs.b.billing.forEach((v, k) => ms.add(k));
+  return [...ms].filter(Boolean).sort().reverse();
+}
+function renderBilling() {
+  const m = $("#billMonth").value || today().slice(0, 7), d = billData(m), rec = d.rec;
+  $("#billPos").innerHTML = billPositions(d).map(r => `<tr${r[4] ? ' class="sum"' : ""}><td>${esc(r[0])}</td><td class="right">${esc(r[1])}</td><td class="right">${esc(r[2])}</td><td class="right nowrap">${esc(r[3])}</td></tr>`).join("");
+  const w = [];
+  if (d.running) w.push("In diesem Monat läuft noch eine Arbeitszeit. Die Stunden sind vorläufig.");
+  if (d.unconfirmed) w.push(`${d.unconfirmed} Termin(e) in diesem Monat sind noch nicht bestätigt (Reiter „Zu prüfen“). Sie fehlen in der Abrechnung, bis sie als stattgefunden markiert sind.`);
+  if (rec && rec.status !== "offen" && (round2(rec.net) !== d.net || round2(rec.gross) !== d.gross)) w.push(`Achtung: Seit der Abrechnung haben sich die Werte geändert. Abgerechnet: ${euro(rec.net)} netto / ${euro(rec.gross)} brutto, jetzt: ${euro(d.net)} / ${euro(d.gross)}.`);
+  $("#billWarn").innerHTML = w.map(x => `<div class="notice danger">${esc(x)}</div>`).join("");
+  const st = rec?.status || "offen";
+  $("#billStatus").className = "notice " + (st === "bezahlt" ? "good" : st === "abgerechnet" ? "info" : "");
+  $("#billStatus").textContent = `${monthName(m)}: ${BILL[st]}${rec?.invoiceNo ? ` · Rechnung ${rec.invoiceNo} vom ${fmtDate(rec.invoicedAt)}` : ""}${rec?.paidAt ? ` · bezahlt am ${fmtDate(rec.paidAt)}` : ""}`;
+  $("#billInvoiced").textContent = st === "offen" ? "Als abgerechnet markieren" : "Rechnungsangaben ändern";
+  $("#billPaid").disabled = st !== "abgerechnet";
+  $("#billAct").innerHTML = d.acts.length ? d.acts.map(([a, mins]) => `<tr><td>${esc(a)}</td><td class="right">${hrs(mins)}</td><td class="right">${d.mins ? deNum(mins / d.mins * 100, 0) : 0} %</td></tr>`).join("") : `<tr><td colspan="3" class="empty">Keine Arbeitszeit.</td></tr>`;
+  $("#billAps").innerHTML = d.aps.length ? d.aps.map(a => `<tr><td>${esc(a.nr || "")}</td><td class="nowrap">${fmtDateTime(a.appointmentDate)}</td><td>${esc(a.site || "–")}</td><td>${esc(a.sap || "–")}</td><td class="right nowrap">${euro(a.bonus)}</td></tr>`).join("") : `<tr><td colspan="5" class="empty">Keine stattgefundenen Termine.</td></tr>`;
+  $("#billSes").innerHTML = d.ses.length ? d.ses.map(x => `<tr><td class="nowrap">${fmtDate(x.date)}</td><td>${fmtTime(x.startAt)}</td><td>${x.endAt ? fmtTime(x.endAt) : "<b>läuft</b>"}</td><td class="right">${Math.round(num(x.pauseMs) / 60000)} min</td><td class="right">${dur(sessionMinutes(x))}</td><td>${esc(actText(x))}</td></tr>`).join("") : `<tr><td colspan="6" class="empty">Keine Arbeitszeit.</td></tr>`;
+  $("#billMonths").innerHTML = billMonths().map(k => { const x = billData(k), r = x.rec; return `<tr${k === m ? ' class="sel"' : ""}><td>${esc(monthName(k))}</td><td class="right">${deNum(x.hours)}</td><td class="right">${x.aps.length}</td><td class="right nowrap">${euro(x.net)}</td><td class="right nowrap">${euro(x.gross)}</td><td><span class="status ${r?.status === "bezahlt" ? "done" : r?.status === "abgerechnet" ? "warn" : ""}">${esc(BILL[r?.status || "offen"])}</span></td><td>${esc(r?.invoiceNo || "–")}</td><td><button class="mini" data-bill-month="${k}">Anzeigen</button></td></tr>`; }).join("");
+}
+async function billInvoiced() {
+  const m = $("#billMonth").value, d = billData(m), rec = d.rec;
+  if (d.running) { toast("Bitte zuerst die laufende Arbeitszeit beenden", true); return; }
+  const r = await ask("Als abgerechnet markieren", `${esc(monthName(m))}: ${euro(d.net)} netto, ${euro(d.gross)} brutto. Die Werte werden zum Vergleich gespeichert.`, [{ name: "no", label: "Rechnungsnummer", value: rec?.invoiceNo || "", required: true }, { name: "d", label: "Rechnungsdatum", type: "date", value: rec?.invoicedAt || today(), required: true }]);
+  if (!r) return;
+  put("billing", m, { status: rec?.status === "bezahlt" ? "bezahlt" : "abgerechnet", invoiceNo: r.no.trim(), invoicedAt: r.d, hours: d.hours, count: d.aps.length, rate: num(d.s.hourlyRate), vatRate: num(d.s.vat), net: d.net, vat: d.vat, gross: d.gross }, "b");
+  toast("Monat als abgerechnet markiert");
+}
+async function billPaid() {
+  const m = $("#billMonth").value, rec = dbs.b.billing.get(m); if (!rec || rec.status !== "abgerechnet") return;
+  const r = await ask("Zahlung erhalten", `${esc(monthName(m))} · Rechnung ${esc(rec.invoiceNo)} · ${euro(rec.gross)} brutto`, [{ name: "d", label: "Geld erhalten am", type: "date", value: today(), required: true }]);
+  if (r) { put("billing", m, { status: "bezahlt", paidAt: r.d }, "b"); toast("Als bezahlt markiert"); }
+}
+function printHtml(title, body) {
+  $("#printArea").innerHTML = `<div class="print-doc"><h1>${esc(title)}</h1>${body}<p class="print-foot">Erstellt am ${fmtDateTime(nowIso())} mit dem Anrufbuch</p></div>`;
+  document.body.classList.add("printing");
+  const done = () => { document.body.classList.remove("printing"); window.removeEventListener("afterprint", done); };
+  window.addEventListener("afterprint", done);
+  window.print(); setTimeout(done, 1000);
+}
+const tbl = (head, rows) => `<table><thead><tr>${head.map(h => `<th${/^[>]/.test(h) ? ' class="right"' : ""}>${esc(h.replace(/^>/, ""))}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr${r.sum ? ' class="sum"' : ""}>${r.map((c, i) => `<td${/^[>]/.test(head[i]) ? ' class="right"' : ""}>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+function billPrint() {
+  const m = $("#billMonth").value, d = billData(m);
+  const pos = billPositions(d).map(r => { const x = r.slice(0, 4); if (r[4]) x.sum = true; return x; });
+  printHtml(`Stundennachweis ${monthName(m)}`, `<p>Auftraggeber: <b>${esc(SB().name)}</b> · Zeitraum: ${esc(monthName(m))}${d.rec?.invoiceNo ? ` · Rechnung ${esc(d.rec.invoiceNo)}` : ""}</p>
+    <h2>Abrechnungsgrundlage</h2>${tbl(["Position", ">Menge", ">Einzelpreis", ">Betrag"], pos)}
+    <h2>Arbeitszeit nach Tätigkeit</h2>${tbl(["Tätigkeit", ">Stunden"], d.acts.map(([a, mins]) => [a, hrs(mins)]))}
+    <h2>Stattgefundene Termine</h2>${d.aps.length ? tbl(["Nr.", "Termin am", "Betriebsstätte", "Gewerk", "SAP-Vorgang", ">Prämie"], d.aps.map(a => [String(a.nr || ""), fmtDateTime(a.appointmentDate), a.site || "–", a.trade || "–", a.sap || "–", euro(a.bonus)])) : "<p>Keine.</p>"}
+    <h2>Arbeitszeitnachweis</h2>${tbl(["Datum", "Beginn", "Ende", ">Pause", ">Dauer", "Tätigkeit"], d.ses.map(x => [fmtDate(x.date), fmtTime(x.startAt), x.endAt ? fmtTime(x.endAt) : "läuft", `${Math.round(num(x.pauseMs) / 60000)} min`, dur(sessionMinutes(x)), actText(x)]))}`);
+}
+function billCsv() {
+  const m = $("#billMonth").value, d = billData(m), name = SB().name;
+  const lines = [["Stundennachweis", name, monthName(m)], [], ["Position", "Menge", "Einzelpreis", "Betrag"],
+    ["Arbeitszeit (Std.)", deNum(d.hours), deNum(d.s.hourlyRate), deNum(d.hourAmt)], ["Terminprämien", d.aps.length, "", deNum(d.bonusSum)],
+    ["Summe netto", "", "", deNum(d.net)], [`Umsatzsteuer ${deNum(d.s.vat, 1)} %`, "", "", deNum(d.vat)], ["Gesamt brutto", "", "", deNum(d.gross)], [],
+    ["Datum", "Beginn", "Ende", "Pause_Minuten", "Dauer_Stunden", "Dauer_hh:mm", "Tätigkeit", "Beschreibung"],
+    ...d.ses.map(x => [x.date, fmtTime(x.startAt), x.endAt ? fmtTime(x.endAt) : "läuft", Math.round(num(x.pauseMs) / 60000), deNum(sessionMinutes(x) / 60), dur(sessionMinutes(x)), x.activity || "", x.activityNote || ""]), [],
+    ["Termin-Nr.", "Termin am", "Betriebsstätte", "Gewerk", "Quelle", "SAP-Vorgang", "Prämie"],
+    ...d.aps.map(a => [a.nr || "", fmtDateTime(a.appointmentDate), a.site, a.trade, a.source, a.sap, deNum(a.bonus)])];
+  csv(lines, `Anrufbuch_${slug(name)}_Stundennachweis_${m}.csv`); toast("Stundennachweis exportiert");
+}
+
+// ---------- Auswertung und Wochenbericht Auftraggeber b ----------
+function bars(rows, max, fmt = v => v) { max = Math.max(max, 1); return rows.length ? rows.map(([l, v]) => `<div class="bar-row"><span>${esc(l)}</span><span class="bar"><i style="width:${Math.min(100, v / max * 100)}%"></i></span><span class="bar-value">${esc(fmt(v))}</span></div>`).join("") : `<div class="empty">Keine Werte.</div>`; }
+const groupCount = (list, f) => { const m = new Map(); list.forEach(x => { const k = f(x) || "ohne Angabe"; m.set(k, (m.get(k) || 0) + 1); }); return [...m].sort((a, b) => b[1] - a[1]); };
+function statsB(f, t) {
+  const inR = d => d && d >= f && d <= t;
+  const events = live("events", "b").filter(e => inR(e.date)), c = counts(events, "b");
+  const ses = live("sessions", "b").filter(x => inR(x.date)), mins = ses.reduce((a, x) => a + sessionMinutes(x), 0);
+  const telMins = ses.filter(x => !x.activity || x.activity === "Telefonie").reduce((a, x) => a + sessionMinutes(x), 0);
+  const aps = live("appointments", "b"), now = nowIso();
+  const booked = aps.filter(a => inR(localDate(a.createdAt)));
+  const due = aps.filter(a => inR(localDate(a.appointmentDate)) && a.appointmentDate < now);
+  const done = due.filter(a => a.demoStatus === "stattgefunden"), failed = due.filter(a => ["noshow", "abgesagt"].includes(a.demoStatus));
+  return { events, c, ses, mins, telMins, booked, done, failed };
+}
+const rate = (a, b) => b ? `${deNum(a / b * 100, 1)} %` : "–";
+function ratesB(x) {
+  const c = x.c;
+  return [["Erreicht (Z+K+Q je Gesamt)", rate(c.Z + c.K + c.Q, c.calls)], ["Entscheider (Q je Gesamt)", rate(c.Q, c.calls)], ["Termin je Q-Gespräch", rate(c.T, c.Q)], ["Show-Quote", rate(x.done.length, x.done.length + x.failed.length)], ["Anwahlen je Std. (Telefonie)", x.telMins ? deNum(c.calls / (x.telMins / 60), 1) : "–"]];
+}
+function renderAnalysisB() {
+  const f = $("#fromDateB").value || "0000-01-01", t = $("#toDateB").value || "9999-12-31", x = statsB(f, t), c = x.c;
+  $("#bsHours").textContent = dur(x.mins); $("#bsCalls").textContent = c.calls; $("#bsCallsLabel").textContent = countRule("b");
+  $("#bsQ").textContent = c.Q; $("#bsT").textContent = `${c.T} / ${x.done.length}`;
+  $("#bRates").innerHTML = ratesB(x).map(r => `<div class="bar-row"><span>${r[0]}</span><span></span><b class="bar-value">${r[1]}</b></div>`).join("");
+  $("#bActBars").innerHTML = bars(byActivity(x.ses), x.mins, v => dur(v));
+  $("#bSiteBars").innerHTML = bars(groupCount(x.booked, a => a.site), x.booked.length);
+  $("#bSourceBars").innerHTML = bars(groupCount(x.booked, a => a.source), x.booked.length);
+  const T = TYPES.b;
+  $("#bDailyHead").innerHTML = `<tr><th>Datum</th><th class="right">Arbeitszeit</th>${T.map(y => `<th class="right" title="${esc(y.label)}">${y.t}</th>`).join("")}<th class="right">Gesamt</th></tr>`;
+  const days = new Map(), D = d => { if (!days.has(d)) days.set(d, { ev: [], mins: 0 }); return days.get(d); };
+  x.events.forEach(e => D(e.date).ev.push(e)); x.ses.forEach(s => D(s.date).mins += sessionMinutes(s));
+  $("#bDailyRows").innerHTML = [...days.keys()].sort().reverse().slice(0, 400).map(d => { const y = days.get(d), dc = counts(y.ev, "b"); return `<tr><td>${fmtDate(d)}</td><td class="right">${dur(y.mins)}</td>${T.map(z => `<td class="right">${dc[z.t]}</td>`).join("")}<td class="right"><b>${dc.calls}</b></td></tr>`; }).join("") || `<tr><td colspan="${T.length + 3}" class="empty">Keine Werte im gewählten Zeitraum.</td></tr>`;
+  renderWeek();
+}
+function weekRange(day) { const d = new Date(day + "T12:00:00"), mon = addDays(day, -((d.getDay() + 6) % 7)); return [mon, addDays(mon, 6)]; }
+function isoWeek(day) { const d = new Date(day + "T12:00:00"); d.setDate(d.getDate() + 3 - (d.getDay() + 6) % 7); const y = d.getFullYear(), j = new Date(y, 0, 4, 12); return [Math.round(1 + ((d - j) / 86400000 - 3 + (j.getDay() + 6) % 7) / 7), y]; }
+function weekText() {
+  const [mon, sun] = weekRange($("#weekDay").value || today()), x = statsB(mon, sun), c = x.c, [kw, y] = isoWeek(mon);
+  const note = dbs.b.reports.get(mon)?.note || "";
+  const next = live("appointments", "b").filter(a => ["offen", "verschoben"].includes(a.demoStatus || "offen") && localDate(a.appointmentDate) > sun && localDate(a.appointmentDate) <= addDays(sun, 14)).sort((a, b) => a.appointmentDate.localeCompare(b.appointmentDate));
+  const L = [`Wochenbericht KW ${kw}/${y} (${fmtDate(mon)} – ${fmtDate(sun)})`, `Auftraggeber: ${SB().name}`, "",
+    `Arbeitszeit: ${dur(x.mins)} Std.`, ...byActivity(x.ses).filter(([, m]) => m >= 1).map(([a, m]) => `  ${a}: ${dur(m)}`), "",
+    "Telefonie", `  ${countRule("b")}: ${c.calls}`, ...TYPES.b.map(z => `  ${z.label} (${z.t}): ${c[z.t]}`), "",
+    "Quoten", ...ratesB(x).map(r => `  ${r[0]}: ${r[1]}`), "",
+    "Termine", `  Gebucht: ${x.booked.length}${x.booked.length ? " (" + groupCount(x.booked, a => a.site).map(([s2, n]) => `${s2}: ${n}`).join(", ") + ")" : ""}`,
+    `  Stattgefunden: ${x.done.length}`, `  Nicht stattgefunden: ${x.failed.length}`,
+    `  Anstehend bis ${fmtDate(addDays(sun, 14))}: ${next.length ? next.map(a => `#${a.nr} ${fmtDateTime(a.appointmentDate)}${a.site ? " " + a.site : ""}`).join("; ") : "keine"}`];
+  if (note.trim()) L.push("", "Bemerkungen", ...note.trim().split("\n").map(l => "  " + l));
+  return { text: L.join("\n"), mon, kw, y };
+}
+function renderWeek() {
+  const w = weekText(); $("#weekText").textContent = w.text;
+  if (document.activeElement?.id !== "weekNote") $("#weekNote").value = dbs.b.reports.get(w.mon)?.note || "";
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch { const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); let ok = false; try { ok = document.execCommand("copy"); } catch {} ta.remove(); return ok; }
+}
+
 // ---------- Rendering ----------
 function renderTracker() {
   const s = S();
-  for (const [id, k] of [["goalCalls", "goalCalls"], ["goalQk", "goalQk"], ["goalTf", "goalTf"]]) if (document.activeElement?.id !== id) $("#" + id).value = s[k];
+  $$("[data-goal]").forEach(i => { if (document.activeElement !== i) i.value = s[i.dataset.goal]; });
   const c = counts(todayEvents());
-  const set = (id, v) => $("#" + id).textContent = v;
-  set("kpiCalls", c.calls); set("kpiAv", c.AV); set("kpiK", c.K); set("kpiQk", c.QK); set("kpiTf", c.TF); set("kpiT", c.T); set("kpiNt", c.NT); set("kpiAbsage", c.ABSAGE); set("kpiEmail", c.EMAIL);
-  set("goalCallsText", `Ziel ${s.goalCalls}`); set("goalQkText", `Ziel ${s.goalQk}`); set("goalTfText", `Ziel ${s.goalTf}`);
+  const set = (id, v) => { const el = $("#" + id); if (el) el.textContent = v; };
+  set("kpi_calls", c.calls); TYPES[client].forEach(x => set("kpi_" + x.t, c[x.t]));
+  GOALS[client].forEach(([t, key]) => set("goal_" + t, `Ziel ${s[key]}`));
   const ev = todayEvents().sort((a, b) => b.ts.localeCompare(a.ts))[0];
-  set("lastEvent", ev ? `Zuletzt: ${LABELS[ev.type]} um ${fmtTime(ev.ts)}` : "Noch keine Erfassung heute."); $("#undoBtn").disabled = !ev;
+  set("lastEvent", ev ? `Zuletzt: ${typeLabel(ev.type)} um ${fmtTime(ev.ts)}` : "Noch keine Erfassung heute."); $("#undoBtn").disabled = !ev;
   const a = activeSession();
   const stale = a && a.date !== today();
   $("#staleSession").hidden = !stale;
   if (stale) $("#staleSession").innerHTML = `Arbeitszeit vom ${fmtDate(a.date)} läuft noch. <button class="mini" id="fixStale">Ende nachtragen</button>`;
   $("#startBtn").textContent = a?.pausedAt ? "Weiter" : a ? "Läuft" : "Start"; $("#startBtn").disabled = (!!a && !a.pausedAt) || stale;
   $("#pauseBtn").disabled = !a || !!a.pausedAt || stale; $("#endBtn").disabled = !a || stale;
-  const devN = a ? (db.devices.get(a.dev)?.name || "") : "";
-  set("timerStatus", !a ? "Noch nicht gestartet" : a.pausedAt ? `Pausiert seit ${fmtTime(a.pausedAt)}` : `Gestartet um ${fmtTime(a.startAt)}${a.dev && a.dev !== deviceId && devN ? " auf " + devN : ""}`);
-  const rows = [["Gesamt", c.calls, Math.max(s.goalCalls, c.calls, 1)], ["QK", c.QK, Math.max(s.goalQk, c.QK, 1)], ["Terminfragen", c.TF, Math.max(s.goalTf, c.TF, 1)], ["Termine", c.T, Math.max(c.T, 3)], ["Neuterminierungen", c.NT, Math.max(c.NT, 3)], ["Absagen", c.ABSAGE, Math.max(c.ABSAGE, 3)], ["E-Mails", c.EMAIL, Math.max(c.EMAIL, 3)]];
+  const devN = a ? (dbs.a.devices.get(a.dev)?.name || "") : "";
+  const other = client === "a" ? "b" : "a", oa = activeSession(other);
+  set("timerStatus", !a ? (oa ? `Arbeitszeit läuft bei „${clientName(other)}“. Start beendet sie dort.` : "Noch nicht gestartet") : a.pausedAt ? `Pausiert seit ${fmtTime(a.pausedAt)}` : `Gestartet um ${fmtTime(a.startAt)}${a.activity ? " · " + a.activity : ""}${a.dev && a.dev !== deviceId && devN ? " auf " + devN : ""}`);
+  const goalOf = t => { const g = GOALS[client].find(x => x[0] === t); return g ? num(s[g[1]]) : 0; };
+  const rows = [["Gesamt", c.calls, Math.max(goalOf("calls"), c.calls, 1)], ...TYPES[client].filter(x => !x.main || goalOf(x.t)).map(x => [x.label, c[x.t], Math.max(goalOf(x.t) || 3, c[x.t], 1)])];
   $("#todayBars").innerHTML = rows.map(r => `<div class="bar-row"><span>${r[0]}</span><span class="bar"><i style="width:${Math.min(100, r[1] / r[2] * 100)}%"></i></span><span class="bar-value">${r[1]}</span></div>`).join("");
 }
 function tick() {
@@ -788,12 +1144,15 @@ function renderSyncBits() {
   }
 }
 function renderData() {
-  const devs = [...db.devices.values()].sort((a, b) => (b.lastSeen || "").localeCompare(a.lastSeen || ""));
+  const devs = [...dbs.a.devices.values()].sort((a, b) => (b.lastSeen || "").localeCompare(a.lastSeen || ""));
   $("#deviceList").innerHTML = devs.map(d => `<div class="small-text">${esc(d.name || "Gerät")}${d.id === deviceId ? " <b>(dieses Gerät)</b>" : ""} · zuletzt ${fmtDateTime(d.lastSeen)}</div>`).join("") || "–";
   const lb = ls.get(LSK.lastBackup), days = lb ? Math.floor((Date.now() - new Date(lb)) / 86400000) : null;
   const bi = $("#backupInfo"); bi.className = "notice " + (days === null || days > 31 ? "" : "good");
   bi.textContent = days === null ? "Auf diesem Gerät wurde noch keine Sicherung heruntergeladen." : `Letzte heruntergeladene Sicherung: ${new Date(lb).toLocaleString("de-DE")}${days > 31 ? " – bitte neue Sicherung erstellen." : ""}`;
-  const s = S(); if (document.activeElement?.id !== "feeSetting") $("#feeSetting").value = s.feeAmount; if (document.activeElement?.id !== "rateSetting") $("#rateSetting").value = s.commissionRate;
+  const a = SA(), b = SB(), setv = (id, v) => { if (document.activeElement?.id !== id) $("#" + id).value = v; };
+  setv("feeSetting", a.feeAmount); setv("rateSetting", a.commissionRate); setv("nameA", a.name); setv("nameB", b.name);
+  setv("bRate", b.hourlyRate); setv("bBonusSet", b.bonus); setv("bVat", b.vat);
+  setv("bSites", b.sites.join("\n")); setv("bTrades", b.trades.join("\n")); setv("bSources", b.sources.join("\n"));
   idbGet("dek:" + vault.id).then(r => { $("#rememberInfo").textContent = r ? "Dieses Gerät ist gemerkt: kein Passwort nötig. „Gerät vergessen“ entfernt den Schlüssel von diesem Gerät." : "Dieses Gerät ist nicht gemerkt: Passwort bei jedem Neuladen der Seite."; $("#forgetDevice").disabled = !r; });
   $("#deviceLabel").textContent = `${ls.get(LSK.deviceName) || "Gerät"} · ${ls.get(LSK.email) || ""}`;
 }
@@ -802,11 +1161,15 @@ function renderAll() {
   if (renderQueued) return; renderQueued = true;
   requestAnimationFrame(() => {
     renderQueued = false; if (!dek) return;
-    renderTracker(); renderCheck(); renderCommission();
+    renderHeader(); renderTracker(); renderCheck();
+    if (client === "a") renderCommission();
     const v = $(".view.active")?.id;
     if (v === "appointments") renderAppointments();
+    if (v === "appointmentsB") renderAppointmentsB();
+    if (v === "billingB") renderBilling();
     if (v === "archive") renderArchive();
     if (v === "analysis") renderAnalysis();
+    if (v === "analysisB") renderAnalysisB();
     if (v === "data") renderData();
     renderSyncBits(); tick();
   });
@@ -828,18 +1191,27 @@ function ask(title, html, fields, okLabel = "Speichern") {
 function csvCell(v) { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; }
 function downloadText(content, name, type) { const blob = new Blob([content], { type }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
 const csv = (lines, name) => downloadText("﻿" + lines.map(r => r.map(csvCell).join(";")).join("\r\n"), name, "text/csv;charset=utf-8");
-const devNameOf = d => db.devices.get(d)?.name || (d ? "" : "Alter Tracker");
+const devNameOf = d => dbs.a.devices.get(d)?.name || (d ? "" : "Alter Tracker");
+const slug = n => String(n || "").normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 30) || "Auftraggeber";
+const filePrefix = () => client === "a" ? "Anrufbuch" : `Anrufbuch_${slug(SB().name)}`;
 function exportEvents() {
-  const rows = live("events").sort((a, b) => (a.ts || "").localeCompare(b.ts || ""));
-  csv([["ID", "Datum", "Uhrzeit", "Kürzel", "Ereignis", "Zählt als Anruf", "Produkt", "Termin-ID", "Termin-E-Mail", "Gerät", "Zuletzt geändert"], ...rows.map(e => [e.id, e.date, fmtTime(e.ts), e.type, LABELS[e.type] || e.type, ["AV", "K", "QK"].includes(e.type) ? "ja" : "nein", e.product, e.appointmentId || "", db.appointments.get(e.appointmentId)?.email || "", devNameOf(e.dev), e._updated])], `Anrufbuch_Eintraege_alle_${today()}.csv`);
+  const rows = live("events").sort((a, b) => (a.ts || "").localeCompare(b.ts || "")), main = mainTypes();
+  const head = ["ID", "Datum", "Uhrzeit", "Kürzel", "Ereignis", "Zählt als Anruf", ...(client === "a" ? ["Produkt"] : []), "Termin-ID", client === "a" ? "Termin-E-Mail" : "Termin-Nr.", "Gerät", "Zuletzt geändert"];
+  csv([head, ...rows.map(e => { const ap = db.appointments.get(e.appointmentId); return [e.id, e.date, fmtTime(e.ts), e.type, typeLabel(e.type), main.includes(e.type) ? "ja" : "nein", ...(client === "a" ? [e.product] : []), e.appointmentId || "", client === "a" ? ap?.email || "" : ap?.nr || "", devNameOf(e.dev), e._updated]; })], `${filePrefix()}_Eintraege_alle_${today()}.csv`);
   toast(`${rows.length} Einträge exportiert`);
 }
 function exportSessions() {
   const rows = live("sessions").sort((a, b) => (a.startAt || "").localeCompare(b.startAt || ""));
-  csv([["ID", "Datum", "Beginn", "Ende", "Pause_Minuten", "Arbeitszeit_Minuten", "Arbeitszeit_hh:mm", "Art", "Zuletzt geändert"], ...rows.map(s => [s.id, s.date, fmtTime(s.startAt), s.endAt ? fmtTime(s.endAt) : "läuft", Math.round(num(s.pauseMs) / 60000), Math.round(sessionMinutes(s)), dur(sessionMinutes(s)), s.manual ? "manuell" : "Timer", s._updated])], `Anrufbuch_Arbeitszeiten_alle_${today()}.csv`);
+  csv([["ID", "Datum", "Beginn", "Ende", "Pause_Minuten", "Arbeitszeit_Minuten", "Arbeitszeit_hh:mm", "Tätigkeit", "Beschreibung", "Art", "Zuletzt geändert"], ...rows.map(s => [s.id, s.date, fmtTime(s.startAt), s.endAt ? fmtTime(s.endAt) : "läuft", Math.round(num(s.pauseMs) / 60000), Math.round(sessionMinutes(s)), dur(sessionMinutes(s)), s.activity || "", s.activityNote || "", s.manual ? "manuell" : "Timer", s._updated])], `${filePrefix()}_Arbeitszeiten_alle_${today()}.csv`);
   toast(`${rows.length} Arbeitszeiten exportiert`);
 }
+function exportAppointmentsB() {
+  const rows = live("appointments", "b").sort((a, b) => (a.appointmentDate || "").localeCompare(b.appointmentDate || ""));
+  csv([["Nr.", "Gebucht am", "Termin am", "Betriebsstätte", "Gewerk", "Quelle", "SAP-Vorgang", "Status", "Prämie", "Abrechnungsmonat", "Status Abrechnung", "Zuletzt geändert"], ...rows.map(a => { const m = localDate(a.appointmentDate).slice(0, 7), ok = a.demoStatus === "stattgefunden"; return [a.nr || "", localDate(a.createdAt), fmtDateTime(a.appointmentDate), a.site, a.trade, a.source, a.sap, DEMO[a.demoStatus || "offen"], ok ? deNum(a.bonus) : "", ok ? m : "", ok ? BILL[dbs.b.billing.get(m)?.status || "offen"] : "", a._updated]; })], `${filePrefix()}_Termine_${today()}.csv`);
+  toast(`${rows.length} Termine exportiert`);
+}
 function exportAppointments() {
+  if (client === "b") return exportAppointmentsB();
   const rows = live("appointments").sort((a, b) => (a.appointmentDate || "").localeCompare(b.appointmentDate || ""));
   csv([["ID", "Gebucht am", "Demo am", "E-Mail", "Firma", "CRM-Link", "Produkt", "Quelle", "Demo-Status", "Abschluss-Status", "Nächste Prüfung", "Vertrag am", "Vertragswert", "Erste Zahlung des Kunden am", "Auftragswert 1. Jahr", "Pauschale", "Status Pauschale", "Rechnung Pauschale", "Pauschale abgerechnet", "Pauschale erhalten", "Provisionssatz", "Provision", "Status Provision", "Rechnung Provision", "Provision abgerechnet", "Provision erhalten", "Notiz", "Zuletzt geändert"],
     ...rows.map(a => [a.id, localDate(a.createdAt), fmtDateTime(a.appointmentDate), a.email, a.company, a.crmLink, a.product, a.source, DEMO[a.demoStatus || "offen"], DEAL[a.dealStatus || "offen"], a.nextCheck || "", a.contractDate || "", a.contractValue == null ? "" : deNum(a.contractValue), a.customerPaidAt || "", a.paidSum == null ? "" : deNum(a.paidSum), a.demoStatus === "stattgefunden" ? deNum(a.feeAmount) : "", a.demoStatus === "stattgefunden" ? PAY[a.feeStatus || "offen"] : "", a.feeInvoiceNo || "", a.feeInvoicedAt || "", a.feePaidAt || "", deNum(a.commRate ?? S().commissionRate, 1), a.dealStatus === "bezahlt" ? deNum(commAmount(a)) : "", a.dealStatus === "bezahlt" ? PAY[a.commStatus || "offen"] : "", a.commInvoiceNo || "", a.commInvoicedAt || "", a.commPaidAt || "", a.notes, a._updated])], `Anrufbuch_Termine_Provisionen_${today()}.csv`);
@@ -863,8 +1235,13 @@ async function downloadBackup() {
 }
 function writeImport(ops, label) {
   if (!ops.length) { toast("Keine neuen Daten gefunden"); return; }
-  const name = `imp_${deviceId}_${new Date().toISOString().replace(/[^0-9]/g, "").slice(0, 14)}.json`;
-  logs.set(name, ops); dirty.add(name); rebuild(); persistPending(); scheduleSave(100); renderAll();
+  const stamp = new Date().toISOString().replace(/[^0-9]/g, "").slice(0, 14);
+  for (const k of ["a", "b"]) {
+    const part = ops.filter(o => (o.k === "b" ? "b" : "a") === k); if (!part.length) continue;
+    const name = `${k === "b" ? "b-" : ""}imp_${deviceId}_${stamp}.json`;
+    logs.set(name, part); dirty.add(name);
+  }
+  rebuild(); persistPending(); scheduleSave(100); renderAll();
   toast(`${label}: ${ops.length} Änderungen übernommen`);
 }
 async function importNewBackup(file) {
@@ -941,11 +1318,12 @@ let pendingRestore = null;
 function previewRestore() {
   const v = $("#restoreAt").value; const box = $("#restoreResult");
   if (!v) { box.innerHTML = `<div class="notice danger">Bitte Datum und Uhrzeit wählen.</div>`; return; }
-  const at = new Date(v).toISOString(); const past = buildDb(at); const ops = [];
+  const at = new Date(v).toISOString(); const past = buildDb(at)[client]; const ops = [];
   let chg = 0, add = 0, rem = 0;
-  for (const c of ["events", "sessions", "appointments", "settings"]) {
+  for (const c of ["events", "sessions", "appointments", "settings", "billing", "reports"]) {
     const keys = new Set([...db[c].keys(), ...past[c].keys()]);
     for (const k of keys) {
+      if (c === "settings" && k === "purge") continue;
       const cur = db[c].get(k), old = past[c].get(k);
       const curLive = cur && !cur._del, oldLive = old && !old._del;
       if (curLive && !oldLive) { ops.push({ c, r: k, p: { _del: true } }); rem++; continue; }
@@ -956,7 +1334,33 @@ function previewRestore() {
     }
   }
   pendingRestore = ops;
-  box.innerHTML = ops.length ? `<div class="notice info">Stand vom ${fmtDateTime(at)}: ${rem} Datensätze würden entfernt (später angelegt), ${add} wiederhergestellt, ${chg} auf den alten Wert zurückgesetzt.<br>Vorher wird automatisch eine Sicherung heruntergeladen. Die Wiederherstellung ist selbst wieder umkehrbar.<div class="toolbar" style="margin-top:10px"><button class="btn primary" id="restoreApply">Wiederherstellen</button></div></div>` : `<div class="notice good">Der aktuelle Stand entspricht bereits diesem Zeitpunkt.</div>`;
+  box.innerHTML = ops.length ? `<div class="notice info">${esc(clientName(client))}, Stand vom ${fmtDateTime(at)}: ${rem} Datensätze würden entfernt (später angelegt), ${add} wiederhergestellt, ${chg} auf den alten Wert zurückgesetzt.<br>Vorher wird automatisch eine Sicherung heruntergeladen. Die Wiederherstellung ist selbst wieder umkehrbar.<div class="toolbar" style="margin-top:10px"><button class="btn primary" id="restoreApply">Wiederherstellen</button></div></div>` : `<div class="notice good">Der aktuelle Stand entspricht bereits diesem Zeitpunkt.</div>`;
+}
+
+// ---------- Endgültiges Löschen Auftraggeber b ----------
+async function saveNow() {
+  clearTimeout(saveTimer);
+  for (let i = 0; i < 40 && (saving || dirty.size); i++) {
+    if (!saving) { await flush(); if (["error", "auth", "offline"].includes(syncState)) break; }
+    else await new Promise(r => setTimeout(r, 250));
+  }
+  if (dirty.size) throw new Error("Änderungen konnten nicht in Google Drive gespeichert werden");
+}
+async function purgeB() {
+  const name = SB().name;
+  if (!confirm(`Alle Daten von „${name}“ endgültig löschen?\n\nEinträge, Arbeitszeiten, Termine, Abrechnungen und Einstellungen dieses Auftraggebers werden aus Google Drive und von allen Geräten entfernt. Das lässt sich NICHT rückgängig machen.`)) return;
+  const r = await ask("Endgültig löschen – zweite Bestätigung", `Zur Bestätigung den Namen <b>${esc(name)}</b> genau so eintragen.`, [{ name: "n", label: "Name des Auftraggebers", required: true }], "Endgültig löschen");
+  if (!r) return;
+  if (r.n.trim() !== name) { toast("Abgebrochen: Der Name stimmt nicht überein.", true); return; }
+  try {
+    addOps([{ c: "settings", r: "purge", p: { b: nowIso() }, k: "a" }]);
+    rebuild(); persistPending();
+    await saveNow();
+    const files = (await listFiles()).filter(f2 => isB(f2.name));
+    for (const f2 of files) { await api("DELETE", `${DRIVE}/drive/v3/files/${encodeURIComponent(f2.id)}`); logs.delete("r:" + f2.id); remoteMeta.delete(f2.id); }
+    rebuild(); renderAll();
+    toast(`Alle Daten von „${name}“ wurden gelöscht (${files.length} Datei${files.length === 1 ? "" : "en"} in Google Drive).`);
+  } catch (e) { toast("Löschen nicht vollständig: " + e.message + " – bitte erneut ausführen.", true); }
 }
 
 // ---------- Passwort / Gerät ----------
@@ -981,21 +1385,39 @@ function lockApp() {
 // ---------- Ereignisse ----------
 function dialogOpen() { return $$("dialog").some(d => d.open); }
 function bindApp() {
-  $$("nav button").forEach(b => b.addEventListener("click", () => { $$("nav button").forEach(x => x.classList.toggle("active", x === b)); $$(".view").forEach(v => v.classList.toggle("active", v.id === b.dataset.view)); renderAll(); window.scrollTo(0, 0); }));
-  [["goalCalls", "goalCalls"], ["goalQk", "goalQk"], ["goalTf", "goalTf"]].forEach(([id, k]) => $("#" + id).addEventListener("change", e => put("settings", "main", { [k]: Math.max(0, num(e.target.value)) })));
-  $("#feeSetting").addEventListener("change", e => put("settings", "main", { feeAmount: Math.max(0, num(e.target.value)) }));
-  $("#rateSetting").addEventListener("change", e => put("settings", "main", { commissionRate: Math.max(0, num(e.target.value)) }));
+  $$("nav button").forEach(b => b.addEventListener("click", () => { showView(b.dataset.view); renderAll(); window.scrollTo(0, 0); }));
+  $$(".switch button").forEach(b => b.addEventListener("click", () => switchClient(b.dataset.client)));
+  $("#feeSetting").addEventListener("change", e => put("settings", "main", { feeAmount: Math.max(0, num(e.target.value)) }, "a"));
+  $("#rateSetting").addEventListener("change", e => put("settings", "main", { commissionRate: Math.max(0, num(e.target.value)) }, "a"));
+  $("#nameA").addEventListener("change", e => { const v = e.target.value.trim().slice(0, 40); if (v) put("settings", "main", { name: v }, "a"); });
+  $("#nameB").addEventListener("change", e => { const v = e.target.value.trim().slice(0, 40); if (v) put("settings", "main", { name: v }, "b"); });
+  [["bRate", "hourlyRate"], ["bBonusSet", "bonus"], ["bVat", "vat"]].forEach(([id, k]) => $("#" + id).addEventListener("change", e => put("settings", "main", { [k]: Math.max(0, num(e.target.value)) }, "b")));
+  [["bSites", "sites"], ["bTrades", "trades"], ["bSources", "sources"]].forEach(([id, k]) => $("#" + id).addEventListener("change", e => put("settings", "main", { [k]: [...new Set(e.target.value.split("\n").map(x => x.trim().slice(0, 60)).filter(Boolean))].slice(0, 100) }, "b")));
+  $("#purgeB").addEventListener("click", purgeB);
   $("#startBtn").addEventListener("click", startTimer); $("#pauseBtn").addEventListener("click", pauseTimer); $("#endBtn").addEventListener("click", () => endTimer());
+  $("#activity").addEventListener("change", changeActivity); $("#activityNote").addEventListener("change", changeActivity);
   $("#undoBtn").addEventListener("click", undoLast);
-  $$("[data-event]").forEach(b => b.addEventListener("click", () => recordEvent(b.dataset.event)));
-  $("#appointmentBtn").addEventListener("click", () => openAppointment()); $("#newAppointment").addEventListener("click", () => openAppointment());
+  $("#newAppointment").addEventListener("click", () => openAppointment()); $("#newAppointmentB").addEventListener("click", () => openB());
   $("#apForm").addEventListener("submit", saveAppointment); $("#apDelete").addEventListener("click", deleteAppointment);
+  $("#bForm").addEventListener("submit", saveB); $("#bDelete").addEventListener("click", deleteB);
+  ["#bfStatus", "#bfSite", "#bfFrom", "#bfTo"].forEach(x => $(x).addEventListener("input", renderAppointmentsB));
+  $("#billMonth").addEventListener("input", renderBilling);
+  $("#billInvoiced").addEventListener("click", billInvoiced); $("#billPaid").addEventListener("click", billPaid);
+  $("#billPrint").addEventListener("click", billPrint); $("#billCsv").addEventListener("click", billCsv);
+  ["#fromDateB", "#toDateB"].forEach(x => $(x).addEventListener("input", renderAnalysisB));
+  $("#weekDay").addEventListener("input", renderWeek);
+  $("#weekNote").addEventListener("change", e => { const w = weekText(); put("reports", w.mon, { note: e.target.value.slice(0, 2000) }, "b"); });
+  $("#weekCopy").addEventListener("click", async () => { const ok = await copyText(weekText().text); toast(ok ? "Wochenbericht kopiert – in die E-Mail einfügen" : "Kopieren nicht möglich, bitte Text markieren", !ok); });
+  $("#weekPrint").addEventListener("click", () => { const w = weekText(); printHtml(`Wochenbericht KW ${w.kw}/${w.y}`, `<pre class="report-text">${esc(w.text)}</pre>`); });
   ["#fCrm", "#fEmail", "#fCompany"].forEach(s => $(s).addEventListener("paste", smartPaste));
   ["#fPaidSum", "#fRate"].forEach(s => $(s).addEventListener("input", updateCommCalc));
   $$("[data-close]").forEach(b => b.addEventListener("click", () => b.closest("dialog").close()));
   $("#askForm").addEventListener("submit", e => { e.preventDefault(); const o = {}; $$("#askFields input").forEach(i => o[i.name] = i.value); const r = askResolve; askResolve = null; $("#askDialog").close(); r && r(o); });
   $("#askDialog").addEventListener("close", () => { if (askResolve) { const r = askResolve; askResolve = null; r(null); } });
   document.addEventListener("click", e => {
+    const evb = e.target.closest("[data-event]"); if (evb) { recordEvent(evb.dataset.event); return; }
+    if (e.target.closest("[data-appt]")) { openAppt(); return; }
+    const bm = e.target.closest("[data-bill-month]"); if (bm) { $("#billMonth").value = bm.dataset.billMonth; renderBilling(); window.scrollTo(0, 0); return; }
     const t = e.target.closest("[data-act]"); if (t) { checkAction(t.dataset.act, t.dataset.id); return; }
     const de = e.target.closest("[data-del-event]"); if (de) { if (confirm("Diesen Eintrag löschen?")) { put("events", de.dataset.delEvent, { _del: true }); toast("Eintrag gelöscht"); } return; }
     const ds = e.target.closest("[data-del-session]"); if (ds) { if (confirm("Diese Arbeitszeit löschen?")) { put("sessions", ds.dataset.delSession, { _del: true }); toast("Arbeitszeit gelöscht"); } return; }
@@ -1006,12 +1428,13 @@ function bindApp() {
     if (id === "fixStale") fixStaleSession();
     if (id === "retryBtn") { retryDelay = 0; flush(); }
     if (id === "reauthBtn" || (id === "syncPill" && syncState === "auth")) requestToken("").then(() => { setSync("saving"); flush(); poll(); }).catch(err => toast(err.message, true));
-    if (id === "syncPill" && syncState !== "auth") { $$("nav button").find(b => b.dataset.view === "data").click(); }
+    if (id === "syncPill" && syncState !== "auth") { showView("data"); renderAll(); }
     if (id === "legacyApply" && pendingLegacy) { writeImport(pendingLegacy, "Alte Daten"); pendingLegacy = null; $("#importPreview").innerHTML = `<div class="notice good">Übernommen. Bitte stichprobenartig in „Alle Einträge“ und „Termine“ prüfen.</div>`; }
     if (id === "legacyCancel") { pendingLegacy = null; $("#importPreview").innerHTML = ""; }
     if (id === "restoreApply" && pendingRestore) { const ops = pendingRestore; pendingRestore = null; downloadBackup().finally(() => { addOps(ops); $("#restoreResult").innerHTML = `<div class="notice good">Wiederhergestellt (${ops.length} Änderungen).</div>`; }); }
   });
   document.addEventListener("change", e => {
+    const g = e.target.closest("[data-goal]"); if (g) { put("settings", "main", { [g.dataset.goal]: Math.max(0, num(g.value)) }); return; }
     const s = e.target.closest("[data-sel]"); if (s) { selected[s.dataset.sel][s.checked ? "add" : "delete"](s.value); renderCommission(); return; }
     const sa = e.target.closest("[data-selall]"); if (sa) { const k = sa.dataset.selall; $$(`[data-sel="${k}"]`).forEach(c => selected[k][sa.checked ? "add" : "delete"](c.value)); renderCommission(); }
   });
@@ -1033,14 +1456,17 @@ function bindApp() {
     if (!d || !s || !en) return toast("Bitte Datum, Anfang und Ende eintragen", true);
     const start = new Date(`${d}T${s}:00`), end = new Date(`${d}T${en}:00`); const minutes = (end - start) / 60000 - b;
     if (minutes <= 0) return toast("Die Arbeitszeit muss größer als null sein", true);
-    put("sessions", uid(), { date: d, startAt: start.toISOString(), endAt: end.toISOString(), pauseMs: b * 60000, pausedAt: null, minutes, manual: true, dev: deviceId });
+    const act = client === "b" ? { activity: $("#manualActivity").value, activityNote: $("#manualActivity").value === "Sonstiges" ? $("#manualNote").value.trim().slice(0, 80) : "" } : {};
+    put("sessions", uid(), { date: d, startAt: start.toISOString(), endAt: end.toISOString(), pauseMs: b * 60000, pausedAt: null, minutes, manual: true, dev: deviceId, ...act });
     toast("Arbeitszeit hinzugefügt");
   });
   document.addEventListener("keydown", e => {
     if (!dek || e.ctrlKey || e.metaKey || e.altKey || e.repeat || dialogOpen()) return;
     if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName) || !$("#tracker").classList.contains("active")) return;
-    const map = { a: "AV", k: "K", q: "QK", f: "TF", n: "NT", x: "ABSAGE", e: "EMAIL" }; const key = e.key.toLowerCase();
-    if (map[key]) { e.preventDefault(); recordEvent(map[key]); } else if (key === "t") { e.preventDefault(); openAppointment(); }
+    const key = e.key.toLowerCase(), ty = TYPES[client].find(x => x.key === key);
+    if (!ty) return;
+    e.preventDefault();
+    if (ty.t === "T") openAppt(); else recordEvent(ty.t);
   });
   ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, maybeRefreshToken, true));
   window.addEventListener("online", () => { if (dirty.size) { retryDelay = 0; flush(); } });

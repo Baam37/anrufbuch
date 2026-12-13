@@ -71,6 +71,25 @@ Ein paar Tage parallel zum alten Tracker arbeiten und prüfen:
 - **Monatsende:** Reiter **Provisionen** → alles auswählen → *CSV (Rechnungsanhang)* → Rechnung schreiben → *als abgerechnet markieren*. Bei Geldeingang → *als bezahlt markieren*.
 - **Einmal im Monat:** *Verschlüsselte Sicherung herunterladen* und außerhalb von Google ablegen.
 
+## Zweiter Auftraggeber (Abrechnung nach Stunden)
+
+Oben rechts schaltest du zwischen zwei Auftraggebern um. Auftraggeber 2 hat eine **grüne Kopfzeile**, damit du nicht versehentlich beim falschen buchst.
+
+**Einmalig einrichten** (*Daten & Sicherheit*, während Auftraggeber 2 gewählt ist):
+1. Namen beider Auftraggeber eintragen.
+2. Stundensatz, Prämie je stattgefundenem Termin und Umsatzsteuer prüfen.
+3. Betriebsstätten, Gewerke und Quellen eintragen (eine pro Zeile).
+
+Die Namen und Listen stehen nur verschlüsselt in deinem Google Drive, nicht im öffentlichen Code.
+
+**Unterschiede zu Auftraggeber 1:**
+- Eigene Tasten: A, Z, K, Q zählen als Gesamt; O, T, N, X, E, W werden getrennt gezählt.
+- **Keine Kundendaten:** Termine haben nur Nummer, Datum, Betriebsstätte, Gewerk, Quelle und optional die SAP-Vorgangsnummer. Firma und Ansprechpartner bleiben in SAP.
+- Arbeitszeit mit **Tätigkeit** (Telefonie, SAP-Dokumentation, …). Ein Wechsel der Tätigkeit beginnt einen neuen Zeitabschnitt. Es läuft immer nur eine Arbeitszeit: Startest du bei einem Auftraggeber, endet sie beim anderen.
+- Reiter **Abrechnung:** Stunden × Stundensatz + Prämien, Umsatzsteuer, brutto. Das ist eine Grundlage für deine Rechnung, keine fertige Rechnung. Export als CSV und als Druckansicht (PDF).
+- Reiter **Auswertung & Wochenbericht:** Wochenbericht als Text für die E-Mail oder als PDF.
+- **Endgültig löschen:** *Daten & Sicherheit* → *Alle Daten endgültig löschen*. Das entfernt alle Dateien dieses Auftraggebers aus Google Drive, auf allen Geräten. Heruntergeladene Sicherungen musst du selbst löschen.
+
 ## Was wo gespeichert wird
 
 - Google Drive, versteckter App-Ordner (in der normalen Drive-Ansicht unsichtbar): nur verschlüsselte Dateien. In der Google-Kontoübersicht erscheint die App unter dem Namen „Anrufbuch“.
